@@ -1,0 +1,32 @@
+# Temas día / noche.
+# Por defecto la app sigue el modo del sistema; se cambia en ⋮ (arriba a la derecha) → Settings.
+
+[theme.light]
+base = "light"
+primaryColor = "#257de0"
+backgroundColor = "#ffffff"
+secondaryBackgroundColor = "#f4f6f9"
+textColor = "#191919"
+borderColor = "#e3e6eb"
+baseRadius = "0.6rem"
+showWidgetBorder = true
+# Paleta categórica validada (modo claro): Gastos, Ahorro, ...
+chartCategoricalColors = ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17", "#6a4ce2", "#ec4647"]
+
+[theme.light.sidebar]
+backgroundColor = "#f4f6f9"
+
+[theme.dark]
+base = "dark"
+primaryColor = "#338ced"
+backgroundColor = "#14161a"
+secondaryBackgroundColor = "#1f2228"
+textColor = "#efefef"
+borderColor = "#2e323a"
+baseRadius = "0.6rem"
+showWidgetBorder = true
+# Misma paleta, con los tonos ajustados para fondo oscuro
+chartCategoricalColors = ["#338ced", "#e76624", "#00a888", "#d28e05", "#e24d8b", "#0aac23", "#9887ef", "#eb6263"]
+
+[theme.dark.sidebar]
+backgroundColor = "#1a1c21"

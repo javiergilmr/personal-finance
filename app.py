@@ -31,13 +31,9 @@ def nombre_mes(periodo: pd.Period) -> str:
     return f"{MESES[periodo.month - 1]} {periodo.year}"
 
 
-def colores() -> dict[str, str]:
-    """Paleta validada (categórica slots 1-2) con su variante para modo oscuro."""
-    tema = getattr(st.context, "theme", None)
-    oscuro = getattr(tema, "type", "light") == "dark"
-    if oscuro:
-        return {"gastos": "#338ced", "ahorro": "#e76624", "texto2": "#9c9c9c", "grid": "#333333"}
-    return {"gastos": "#257de0", "ahorro": "#f47230", "texto2": "#666666", "grid": "#e5e5e5"}
+# Gris medio legible en ambos temas (marca de presupuesto, línea del cero).
+# Los colores de las series los pone el tema activo (chartCategoricalColors en config.toml).
+NEUTRO = "#8a8a8a"
 
 
 # ---------------------------------------------------------------------------
@@ -72,6 +68,7 @@ mes_actual = pd.Period(hoy, "M")
 meses_disponibles = sorted(set(movs["mes"]) | {mes_actual}, reverse=True)
 mes = st.sidebar.selectbox("Mes", meses_disponibles, format_func=nombre_mes)
 st.sidebar.caption("Datos guardados en Google Sheets.")
+st.sidebar.caption("🌗 Día / noche: menú ⋮ (arriba a la derecha) → Settings.")
 if st.sidebar.button("🔄 Recargar datos"):
     sheets.leer_movimientos.clear()
     sheets.leer_presupuesto.clear()
@@ -113,7 +110,6 @@ with tab_resumen:
 
     # --- Gráfica: gastos y ahorro por mes (últimos 12 meses) ---
     st.markdown("#### Gastos y ahorro por mes")
-    col = colores()
     if movs.empty:
         st.info("Aún no hay movimientos. Registra el primero en la pestaña ➕ Registrar.")
     else:
@@ -141,11 +137,11 @@ with tab_resumen:
             .encode(
                 x=alt.X("Mes:N", sort=orden_meses, title=None, axis=alt.Axis(labelAngle=0)),
                 xOffset=alt.XOffset("Serie:N", sort=["Gastos", "Ahorro"]),
-                y=alt.Y("Monto:Q", title=None, axis=alt.Axis(format="$,.0f", gridColor=col["grid"])),
+                y=alt.Y("Monto:Q", title=None, axis=alt.Axis(format="$,.0f")),
                 color=alt.Color(
                     "Serie:N",
                     sort=["Gastos", "Ahorro"],
-                    scale=alt.Scale(domain=["Gastos", "Ahorro"], range=[col["gastos"], col["ahorro"]]),
+                    scale=alt.Scale(domain=["Gastos", "Ahorro"]),
                     legend=alt.Legend(orient="top", title=None),
                 ),
                 tooltip=[
@@ -155,7 +151,7 @@ with tab_resumen:
                 ],
             )
         )
-        cero = alt.Chart(pd.DataFrame({"y": [0]})).mark_rule(color=col["texto2"]).encode(y="y:Q")
+        cero = alt.Chart(pd.DataFrame({"y": [0]})).mark_rule(color=NEUTRO).encode(y="y:Q")
         st.altair_chart((barras + cero).properties(height=320), width="stretch")
 
         with st.expander("Ver tabla"):
@@ -193,11 +189,12 @@ with tab_resumen:
                 alt.Tooltip("Restante:Q", format="$,.2f"),
             ],
         )
-        gastado = base.mark_bar(cornerRadiusEnd=4, size=14, color=col["gastos"]).encode(
-            x=alt.X("Gastado:Q", title=None, axis=alt.Axis(format="$,.0f", gridColor=col["grid"]))
+        gastado = base.transform_calculate(serie="'Gastado'").mark_bar(cornerRadiusEnd=4, size=14).encode(
+            x=alt.X("Gastado:Q", title=None, axis=alt.Axis(format="$,.0f")),
+            color=alt.Color("serie:N", legend=None),
         )
         tope = base.transform_filter("datum.Presupuesto > 0").mark_tick(
-            color=col["texto2"], thickness=2, size=22
+            color=NEUTRO, thickness=2, size=22
         ).encode(x="Presupuesto:Q")
         st.altair_chart(
             (gastado + tope).properties(height=max(120, 34 * len(comp))),
