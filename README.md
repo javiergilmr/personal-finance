@@ -7,6 +7,13 @@
 ![Google Sheets](https://img.shields.io/badge/Datos-Google%20Sheets-34A853?logo=googlesheets&logoColor=white)
 ![License: MIT](https://img.shields.io/badge/Licencia-MIT-yellow.svg)
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshot-dark.png">
+  <img alt="Resumen mensual: métricas de ingresos, gastos y ahorro, gráfica de gastos y ahorro por mes y gasto por categoría frente al presupuesto" src="docs/screenshot-light.png">
+</picture>
+
+<sub>Captura con datos de ejemplo. Se muestra en modo claro u oscuro según el tema de tu GitHub.</sub>
+
 ---
 
 ## ¿Para qué sirve?

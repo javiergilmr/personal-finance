@@ -159,7 +159,7 @@ with tab_resumen:
                 tabla.drop(columns="orden"),
                 hide_index=True,
                 width="stretch",
-                column_config={c: st.column_config.NumberColumn(format="$%.2f")
+                column_config={c: st.column_config.NumberColumn(format="dollar")
                                for c in ["Ingresos", "Gastos", "Ahorro"]},
             )
 
@@ -205,7 +205,7 @@ with tab_resumen:
             comp,
             hide_index=True,
             width="stretch",
-            column_config={c: st.column_config.NumberColumn(format="$%.2f")
+            column_config={c: st.column_config.NumberColumn(format="dollar")
                            for c in ["Presupuesto", "Gastado", "Restante"]},
         )
 
@@ -286,7 +286,7 @@ with tab_movs:
                 "fecha": st.column_config.DateColumn("Fecha", format="DD/MM/YYYY"),
                 "tipo": "Tipo", "clase": "Clase", "categoria": "Categoría",
                 "descripcion": "Descripción",
-                "monto": st.column_config.NumberColumn("Monto", format="$%.2f"),
+                "monto": st.column_config.NumberColumn("Monto", format="dollar"),
             },
         )
         with st.expander("🗑️ Borrar un movimiento"):
@@ -317,7 +317,7 @@ with tab_pres:
         width="stretch",
         column_config={
             "categoria": st.column_config.TextColumn("Categoría", required=True),
-            "monto": st.column_config.NumberColumn("Monto mensual", min_value=0, format="$%.2f"),
+            "monto": st.column_config.NumberColumn("Monto mensual", min_value=0, format="dollar"),
         },
     )
     st.metric("Total presupuestado", dinero(pd.to_numeric(editado["monto"], errors="coerce").fillna(0).sum()))
