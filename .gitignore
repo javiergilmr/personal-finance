@@ -7,3 +7,7 @@ __pycache__/
 
 # Environment variables / secrets
 .env
+
+# Streamlit secrets (Google credentials)
+.streamlit/secrets.toml
+*.json
