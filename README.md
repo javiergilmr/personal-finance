@@ -37,7 +37,7 @@ Los datos siguen siendo **tuyos y legibles**: viven en una hoja de Google Sheets
 | 📈 **Gráficas** | Gastos y ahorro de los últimos 12 meses, y gasto por categoría comparado con el presupuesto. |
 | ➕ **Registro rápido** | Formulario para añadir ingresos y gastos, con categorías propias. |
 | 🔁 **Gastos fijos recurrentes** | Copia en un clic los gastos fijos del mes anterior al mes actual. |
-| 🎯 **Presupuesto** | Tabla editable con el monto mensual de cada categoría y alertas cuando se excede. |
+| 🎯 **Presupuesto por mes** | Monto mensual por categoría con historial: los cambios aplican desde ese mes en adelante sin alterar los anteriores. Alerta cuando se excede. |
 | 📋 **Historial** | Lista de movimientos por mes, con opción de borrar. |
 | 🌗 **Modo día / noche** | Sigue el tema del sistema o se cambia manualmente. |
 
@@ -131,7 +131,9 @@ Cada `git push` a `main` actualiza la app publicada automáticamente.
 | Pestaña | Columnas |
 |---|---|
 | `Movimientos` | `id`, `fecha` (AAAA-MM-DD), `tipo` (Ingreso / Gasto), `clase` (Fijo / Variable), `categoria`, `descripcion`, `monto` |
-| `Presupuesto` | `categoria`, `monto` (mensual) |
+| `Presupuesto` | `categoria`, `monto` (mensual), `desde` (AAAA-MM; vacío = desde siempre) |
+
+El presupuesto guarda su historial: cada fila indica desde qué mes aplica un monto, así que cambiarlo no altera los meses anteriores.
 
 Puedes editar la hoja directamente. Para ver los cambios en la app, pulsa **🔄 Recargar datos**.
 

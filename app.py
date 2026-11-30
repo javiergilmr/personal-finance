@@ -52,7 +52,7 @@ if not sheets.credenciales_configuradas():
 
 try:
     movs = sheets.leer_movimientos()
-    presupuesto = sheets.leer_presupuesto()
+    historial_pres = sheets.leer_presupuesto()
 except Exception as e:  # credenciales mal, hoja no compartida, sin internet...
     st.error(f"No se pudo leer la hoja de Google: {e}")
     st.info("Revisa que compartiste la hoja con el correo de la cuenta de servicio (como Editor).")
@@ -81,6 +81,7 @@ gastos = gastos_mes["monto"].sum()
 fijos = gastos_mes.loc[gastos_mes["clase"] == "Fijo", "monto"].sum()
 variables = gastos_mes.loc[gastos_mes["clase"] == "Variable", "monto"].sum()
 ahorro = ingresos - gastos
+presupuesto = sheets.presupuesto_del_mes(historial_pres, mes)  # vigente en el mes elegido
 total_presupuesto = presupuesto["monto"].sum()
 
 tab_resumen, tab_registrar, tab_movs, tab_pres = st.tabs(
@@ -215,7 +216,7 @@ with tab_resumen:
 with tab_registrar:
     tipo = st.radio("Tipo", ["Gasto", "Ingreso"], horizontal=True)
     if tipo == "Gasto":
-        cats = sorted(set(CATEGORIAS_GASTO) | set(presupuesto["categoria"])
+        cats = sorted(set(CATEGORIAS_GASTO) | set(historial_pres["categoria"])
                       | set(movs.loc[movs["tipo"] == "Gasto", "categoria"]))
     else:
         cats = sorted(set(CATEGORIAS_INGRESO) | set(movs.loc[movs["tipo"] == "Ingreso", "categoria"]))
@@ -305,13 +306,18 @@ with tab_movs:
 # Presupuesto
 # ---------------------------------------------------------------------------
 with tab_pres:
-    st.subheader("Presupuesto mensual por categoría")
-    st.caption("Edita la tabla (añade filas con el + de abajo) y pulsa Guardar.")
-    inicial = presupuesto if not presupuesto.empty else pd.DataFrame(
+    st.subheader(f"Presupuesto de {nombre_mes(mes)}")
+    st.caption(
+        "Los cambios se aplican **desde este mes en adelante**, hasta que los vuelvas a cambiar. "
+        "Los meses anteriores conservan su presupuesto. Añade filas con el + de abajo; "
+        "para quitar una categoría, borra su fila."
+    )
+    inicial = presupuesto if not historial_pres.empty else pd.DataFrame(
         {"categoria": CATEGORIAS_GASTO, "monto": [0.0] * len(CATEGORIAS_GASTO)}
     )
     editado = st.data_editor(
         inicial,
+        key=f"presupuesto_{mes}",  # se reinicia al cambiar de mes
         num_rows="dynamic",
         hide_index=True,
         width="stretch",
@@ -321,7 +327,23 @@ with tab_pres:
         },
     )
     st.metric("Total presupuestado", dinero(pd.to_numeric(editado["monto"], errors="coerce").fillna(0).sum()))
-    if st.button("Guardar presupuesto", type="primary"):
-        sheets.guardar_presupuesto(editado)
-        st.toast("Presupuesto guardado ✅")
+    if st.button(f"Guardar presupuesto desde {nombre_mes(mes)}", type="primary"):
+        n = sheets.guardar_presupuesto(mes, editado)
+        st.toast(f"Presupuesto guardado: {n} categoría(s) cambiada(s) ✅" if n else "No había cambios")
         st.rerun()
+
+    if not historial_pres.empty:
+        with st.expander("🕑 Historial de cambios"):
+            hist = historial_pres.sort_values(["desde", "categoria"], ascending=[False, True]).copy()
+            hist["desde"] = hist["desde"].map(
+                lambda d: "Desde siempre" if not d else nombre_mes(pd.Period(d, "M"))
+            )
+            st.dataframe(
+                hist[["desde", "categoria", "monto"]],
+                hide_index=True,
+                width="stretch",
+                column_config={
+                    "desde": "Desde", "categoria": "Categoría",
+                    "monto": st.column_config.NumberColumn("Monto", format="dollar"),
+                },
+            )

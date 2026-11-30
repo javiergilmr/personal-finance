@@ -2,7 +2,10 @@
 
 La hoja de cálculo tiene dos pestañas (se crean solas si no existen):
   - Movimientos: id | fecha | tipo | clase | categoria | descripcion | monto
-  - Presupuesto: categoria | monto
+  - Presupuesto: categoria | monto | desde
+    Cada fila dice "a partir del mes `desde` (AAAA-MM), esta categoría tiene este
+    presupuesto". `desde` vacío = desde siempre. El presupuesto de un mes es, para
+    cada categoría, la fila más reciente con desde <= ese mes. Monto 0 = sin presupuesto.
 """
 
 from __future__ import annotations
@@ -17,7 +20,7 @@ import streamlit as st
 MOVIMIENTOS = "Movimientos"
 PRESUPUESTO = "Presupuesto"
 COLS_MOV = ["id", "fecha", "tipo", "clase", "categoria", "descripcion", "monto"]
-COLS_PRES = ["categoria", "monto"]
+COLS_PRES = ["categoria", "monto", "desde"]  # "desde" se añadió después: va al final
 
 
 CAMPOS_CUENTA = ["project_id", "private_key_id", "private_key", "client_email", "client_id"]
@@ -56,6 +59,8 @@ def _asegurar_pestana(libro: gspread.Spreadsheet, nombre: str, columnas: list[st
         hoja = libro.worksheet(nombre)
     except gspread.WorksheetNotFound:
         hoja = libro.add_worksheet(title=nombre, rows=1000, cols=len(columnas))
+    if hoja.col_count < len(columnas):  # pestaña creada antes de añadir columnas nuevas
+        hoja.add_cols(len(columnas) - hoja.col_count)
     if hoja.row_values(1) != columnas:
         hoja.update([columnas], "A1")
 
@@ -80,8 +85,18 @@ def leer_movimientos() -> pd.DataFrame:
 def leer_presupuesto() -> pd.DataFrame:
     filas = _hoja(PRESUPUESTO).get_all_records(expected_headers=COLS_PRES)
     df = pd.DataFrame(filas, columns=COLS_PRES)
+    df["categoria"] = df["categoria"].astype(str).str.strip()
     df["monto"] = pd.to_numeric(df["monto"], errors="coerce").fillna(0.0)
-    return df
+    df["desde"] = df["desde"].fillna("").astype(str).str.strip()
+    return df[df["categoria"] != ""]
+
+
+def presupuesto_del_mes(historial: pd.DataFrame, mes: pd.Period) -> pd.DataFrame:
+    """Presupuesto vigente en `mes`: [categoria, monto], solo montos > 0."""
+    clave = str(mes)  # "AAAA-MM"; "" (desde siempre) ordena antes que cualquier mes
+    vigentes = historial[historial["desde"] <= clave].sort_values("desde")
+    ultimo = vigentes.groupby("categoria", as_index=False).last()
+    return ultimo.loc[ultimo["monto"] > 0, ["categoria", "monto"]].reset_index(drop=True)
 
 
 def _invalidar() -> None:
@@ -118,13 +133,37 @@ def borrar_movimiento(mov_id: str) -> None:
     _invalidar()
 
 
-def guardar_presupuesto(df: pd.DataFrame) -> None:
-    """Reemplaza toda la pestaña Presupuesto con el contenido de df."""
-    df = df.dropna(subset=["categoria"])
-    df = df[df["categoria"].astype(str).str.strip() != ""]
-    filas = [[str(c).strip(), float(m or 0)] for c, m in zip(df["categoria"], df["monto"])]
+def guardar_presupuesto(mes: pd.Period, editado: pd.DataFrame) -> int:
+    """Guarda el presupuesto editado para `mes` (aplica desde ese mes en adelante).
+
+    Solo registra las categorías que cambian respecto al presupuesto vigente;
+    las quitadas se guardan con monto 0. Los meses anteriores no se tocan.
+    Devuelve cuántas categorías cambiaron.
+    """
+    leer_presupuesto.clear()
+    historial = leer_presupuesto()
+    vigente = presupuesto_del_mes(historial, mes)
+    actual = dict(zip(vigente["categoria"], vigente["monto"]))
+
+    editado = editado.dropna(subset=["categoria"]).copy()
+    editado["categoria"] = editado["categoria"].astype(str).str.strip()
+    editado = editado[editado["categoria"] != ""]
+    nuevo = {c: float(m or 0) for c, m in zip(editado["categoria"], pd.to_numeric(editado["monto"], errors="coerce").fillna(0))}
+
+    cambios = {c: m for c, m in nuevo.items() if round(actual.get(c, 0.0), 2) != round(m, 2)}
+    cambios |= {c: 0.0 for c in actual if c not in nuevo}
+    if not cambios:
+        return 0
+
+    clave = str(mes)
+    # Si ya había un cambio para esa categoría en este mismo mes, se reemplaza.
+    resto = historial[~((historial["desde"] == clave) & historial["categoria"].isin(cambios))]
+    filas = [[c, float(m), d] for c, m, d in zip(resto["categoria"], resto["monto"], resto["desde"])]
+    filas += [[c, m, clave] for c, m in cambios.items()]
+    filas.sort(key=lambda f: (f[2], f[0]))
+
     hoja = _hoja(PRESUPUESTO)
-    hoja.batch_clear(["A2:B"])
-    if filas:
-        hoja.update(filas, "A2", value_input_option="RAW")
+    hoja.batch_clear(["A2:C"])
+    hoja.update(filas, "A2", value_input_option="RAW")
     _invalidar()
+    return len(cambios)
