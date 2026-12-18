@@ -1,0 +1,30 @@
+name: Solo dev a main
+
+on:
+  pull_request:
+    branches:
+      - main
+    types: [opened, reopened, synchronize, edited]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  solo-dev-a-main:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verificar que el PR viene de dev
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          HEAD_REF: ${{ github.head_ref }}
+          PR: ${{ github.event.pull_request.number }}
+          REPO: ${{ github.repository }}
+        run: |
+          if [ "$HEAD_REF" = "dev" ]; then
+            echo "OK: el PR viene de dev."
+            exit 0
+          fi
+          gh pr close "$PR" --repo "$REPO" --comment "A main solo se entra desde dev. Manda los cambios de '$HEAD_REF' a dev primero."
+          echo "::error::A main solo se entra desde dev (este PR viene de '$HEAD_REF')."
+          exit 1
