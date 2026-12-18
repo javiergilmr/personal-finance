@@ -1,0 +1,31 @@
+name: PR automático a dev
+
+on:
+  push:
+    branches-ignore:
+      - main
+      - dev
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  abrir-pr-a-dev:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Abrir PR hacia dev (si no existe uno abierto)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          BRANCH: ${{ github.ref_name }}
+        run: |
+          abiertos=$(gh pr list --repo "$REPO" --head "$BRANCH" --base dev --state open --json number --jq 'length')
+          if [ "$abiertos" != "0" ]; then
+            echo "Ya hay un PR abierto de $BRANCH hacia dev; el push se agrego ahi."
+            exit 0
+          fi
+          gh pr create --repo "$REPO" --head "$BRANCH" --base dev \
+            --title "$BRANCH -> dev" \
+            --body "PR creado automáticamente al hacer push a la rama $BRANCH." \
+            || echo "No se creo el PR (puede que la rama no tenga cambios respecto a dev)."
