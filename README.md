@@ -38,6 +38,7 @@ Los datos siguen siendo **tuyos y legibles**: viven en una hoja de Google Sheets
 | ➕ **Registro rápido** | Formulario para añadir ingresos y gastos, con categorías propias. |
 | 🔁 **Gastos fijos recurrentes** | Copia en un clic los gastos fijos del mes anterior al mes actual. |
 | 🎯 **Presupuesto por mes** | Monto mensual por categoría con historial: los cambios aplican desde ese mes en adelante sin alterar los anteriores. Alerta cuando se excede. |
+| 📥 **Importar estado de cuenta** | Sube el PDF de Banco General: valida que los saldos cuadren, omite lo ya importado, aprende tus categorías como reglas y te deja revisar con ✅ antes de guardar. Las transferencias entre tus cuentas no cuentan como ingreso ni gasto. |
 | 📋 **Historial** | Lista de movimientos por mes, con opción de borrar. |
 | 🌗 **Modo día / noche** | Sigue el tema del sistema o se cambia manualmente. |
 
@@ -51,7 +52,7 @@ flowchart LR
 ```
 
 - **Interfaz:** [Streamlit](https://streamlit.io) en Python, con gráficas hechas en [Altair](https://altair-viz.github.io).
-- **Datos:** una hoja de Google Sheets con dos pestañas (`Movimientos` y `Presupuesto`), que la app crea automáticamente la primera vez.
+- **Datos:** una hoja de Google Sheets con tres pestañas (`Movimientos`, `Presupuesto` y `Reglas`), que la app crea automáticamente la primera vez.
 - **Acceso:** una *cuenta de servicio* de Google con permiso de editor **solo sobre esa hoja**. La app no tiene acceso al resto de tu Drive.
 
 ## Puesta en marcha
@@ -120,6 +121,10 @@ Cada `git push` a `main` actualiza la app publicada automáticamente.
 ```
 ├── app.py                         # Interfaz: resumen, registro, movimientos y presupuesto
 ├── sheets.py                      # Lectura y escritura en Google Sheets
+├── importar_ui.py                 # Pestaña Importar: revisión y guardado
+├── parser_bg.py                   # Lector de PDF de Banco General (con validación de saldos)
+├── clasificador.py                # Reglas aprendidas + reglas integradas
+├── tests/                         # python -m unittest discover tests
 ├── requirements.txt
 └── .streamlit/
     ├── config.toml                # Temas claro y oscuro
@@ -130,7 +135,8 @@ Cada `git push` a `main` actualiza la app publicada automáticamente.
 
 | Pestaña | Columnas |
 |---|---|
-| `Movimientos` | `id`, `fecha` (AAAA-MM-DD), `tipo` (Ingreso / Gasto), `clase` (Fijo / Variable), `categoria`, `descripcion`, `monto` |
+| `Movimientos` | `id`, `fecha` (AAAA-MM-DD), `tipo` (Ingreso / Gasto / Transferencia), `clase` (Fijo / Variable), `categoria`, `descripcion`, `monto`, `clave` (identifica lo importado de un PDF) |
+| `Reglas` | `patron` (texto que debe contener la descripción), `tipo`, `clase`, `categoria` |
 | `Presupuesto` | `categoria`, `monto` (mensual), `desde` (AAAA-MM; vacío = desde siempre) |
 
 El presupuesto guarda su historial: cada fila indica desde qué mes aplica un monto, así que cambiarlo no altera los meses anteriores.

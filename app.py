@@ -11,6 +11,7 @@ import altair as alt
 import pandas as pd
 import streamlit as st
 
+import importar_ui
 import sheets
 
 st.set_page_config(page_title="Finanzas personales", page_icon="💰", layout="wide")
@@ -72,6 +73,7 @@ st.sidebar.caption("🌗 Día / noche: menú ⋮ (arriba a la derecha) → Setti
 if st.sidebar.button("🔄 Recargar datos"):
     sheets.leer_movimientos.clear()
     sheets.leer_presupuesto.clear()
+    sheets.leer_reglas.clear()
     st.rerun()
 
 del_mes = movs[movs["mes"] == mes]
@@ -84,8 +86,8 @@ ahorro = ingresos - gastos
 presupuesto = sheets.presupuesto_del_mes(historial_pres, mes)  # vigente en el mes elegido
 total_presupuesto = presupuesto["monto"].sum()
 
-tab_resumen, tab_registrar, tab_movs, tab_pres = st.tabs(
-    ["📊 Resumen", "➕ Registrar", "📋 Movimientos", "🎯 Presupuesto"]
+tab_resumen, tab_registrar, tab_importar, tab_movs, tab_pres = st.tabs(
+    ["📊 Resumen", "➕ Registrar", "📥 Importar", "📋 Movimientos", "🎯 Presupuesto"]
 )
 
 # ---------------------------------------------------------------------------
@@ -269,6 +271,16 @@ with tab_registrar:
             ])
             st.toast("Gastos fijos copiados ✅")
             st.rerun()
+
+# ---------------------------------------------------------------------------
+# Importar estado de cuenta
+# ---------------------------------------------------------------------------
+with tab_importar:
+    importar_ui.pestana_importar(
+        movs,
+        sorted(set(CATEGORIAS_GASTO) | set(CATEGORIAS_INGRESO) | set(historial_pres["categoria"])),
+        dinero,
+    )
 
 # ---------------------------------------------------------------------------
 # Movimientos del mes
