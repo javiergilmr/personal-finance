@@ -5,7 +5,8 @@ Flujo:
   2. Se omiten los movimientos ya importados (misma clave).
   3. Los comercios sin regla se clasifican una sola vez en una tabla agrupada;
      eso crea reglas que se guardan y se reutilizan en los próximos estados.
-  4. Revisas fila por fila, marcas ✅ las que quieres y se guardan en Movimientos.
+     Opcional: con una API key de Anthropic, la IA propone esas categorías (con datos enmascarados).
+4. Revisas fila por fila, marcas ✅ las que quieres y se guardan en Movimientos.
 """
 
 from __future__ import annotations
@@ -14,6 +15,7 @@ import pandas as pd
 import streamlit as st
 
 import clasificador as cl
+import llm
 import parser_bg
 import sheets
 
@@ -106,12 +108,49 @@ def pestana_importar(movs: pd.DataFrame, categorias_base: list[str], dinero) -> 
         )
         grupos["clase"] = grupos["tipo"].map(lambda t: "Variable" if t == "Gasto" else "—")
         grupos["categoria"] = None
+        grupos["ia"] = ""
+
+        # --- Sugerencias opcionales de la IA ---
+        clave_ia = f"imp_ia_{archivo.file_id}_{len(reglas)}"
+        sugeridas: dict = st.session_state.get(clave_ia, {})
+        lista = llm.enviables(grupos[["patron", "veces", "total"]].to_dict("records"), estado.titular)
+        if llm.disponible():
+            with st.expander("✨ Sugerir categorías con IA"):
+                st.caption(
+                    "Se envían a Anthropic solo las descripciones **enmascaradas** (sin números de "
+                    "cuenta ni tarjeta, sin tu nombre y sin nombres de terceros), con tus reglas "
+                    "confirmadas como ejemplos. Las sugerencias llegan rellenadas: revísalas, "
+                    "nada se guarda hasta que importes."
+                )
+                st.dataframe(
+                    pd.DataFrame(llm.preparar(lista, estado.titular)).drop(columns="id"),
+                    hide_index=True, width="stretch", height=200,
+                )
+                if st.button(f"Sugerir {len(lista)} comercio(s) con IA", key=f"btn_{clave_ia}"):
+                    try:
+                        with st.spinner("Consultando a Claude…"):
+                            st.session_state[clave_ia] = llm.sugerir(lista, estado.titular, categorias, reglas)
+                        st.rerun()
+                    except llm.ErrorIA as e:
+                        st.error(str(e))
+        else:
+            st.caption(
+                "✨ Sugerencias con IA desactivadas (opcional): añade `anthropic_api_key` a "
+                "`.streamlit/secrets.toml` para activarlas."
+            )
+        for i, patron in grupos["patron"].items():
+            if patron in sugeridas:
+                sg = sugeridas[patron]
+                grupos.loc[i, ["tipo", "clase", "categoria", "ia"]] = [sg["tipo"], sg["clase"], sg["categoria"], "✨"]
+        categorias = sorted(set(categorias) | {sg["categoria"] for sg in sugeridas.values()})
+
         editado = st.data_editor(
-            grupos[["patron", "veces", "total", "tipo", "clase", "categoria"]],
-            key=f"imp_grupos_{archivo.file_id}_{len(reglas)}",
+            grupos[["ia", "patron", "veces", "total", "tipo", "clase", "categoria"]],
+            key=f"imp_grupos_{archivo.file_id}_{len(reglas)}_{len(sugeridas)}",
             hide_index=True, width="stretch",
-            disabled=["veces", "total"],
+            disabled=["ia", "veces", "total"],
             column_config={
+                "ia": st.column_config.TextColumn("IA", width="small"),
                 "patron": st.column_config.TextColumn("Patrón", required=True),
                 "veces": st.column_config.NumberColumn("Veces"),
                 "total": st.column_config.NumberColumn("Total", format="dollar"),

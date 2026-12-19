@@ -39,6 +39,7 @@ Los datos siguen siendo **tuyos y legibles**: viven en una hoja de Google Sheets
 | 🔁 **Gastos fijos recurrentes** | Copia en un clic los gastos fijos del mes anterior al mes actual. |
 | 🎯 **Presupuesto por mes** | Monto mensual por categoría con historial: los cambios aplican desde ese mes en adelante sin alterar los anteriores. Alerta cuando se excede. |
 | 📥 **Importar estado de cuenta** | Sube el PDF de Banco General: valida que los saldos cuadren, omite lo ya importado, aprende tus categorías como reglas y te deja revisar con ✅ antes de guardar. Las transferencias entre tus cuentas no cuentan como ingreso ni gasto. |
+| ✨ **Sugerencias con IA** *(opcional)* | Con una API key de Anthropic, Claude propone la categoría de los comercios nuevos. Solo recibe descripciones enmascaradas, y lo que apruebes queda como regla para la próxima vez. Sin key, todo funciona igual con reglas y a mano. |
 | 📋 **Historial** | Lista de movimientos por mes, con opción de borrar. |
 | 🌗 **Modo día / noche** | Sigue el tema del sistema o se cambia manualmente. |
 
@@ -124,6 +125,7 @@ Cada `git push` a `main` actualiza la app publicada automáticamente.
 ├── importar_ui.py                 # Pestaña Importar: revisión y guardado
 ├── parser_bg.py                   # Lector de PDF de Banco General (con validación de saldos)
 ├── clasificador.py                # Reglas aprendidas + reglas integradas
+├── llm.py                         # Sugerencias de categoría con Claude (opcional) y enmascarado de datos
 ├── tests/                         # python -m unittest discover tests
 ├── requirements.txt
 └── .streamlit/
@@ -148,6 +150,7 @@ Puedes editar la hoja directamente. Para ver los cambios en la app, pulsa **🔄
 - `.streamlit/secrets.toml` y los archivos `.json` están en `.gitignore`, así que **nunca se suben al repositorio**.
 - La cuenta de servicio solo puede acceder a las hojas que compartas explícitamente con ella.
 - No hay servidores ni bases de datos de terceros: tus datos están únicamente en tu Google Drive.
+- **Excepción, solo si activas las sugerencias con IA:** se envían a Anthropic las descripciones de los comercios *nuevos*, **enmascaradas**: sin números de cuenta ni tarjeta, sin tu nombre y sin nombres de terceros (`[PERSONA]`). Antes de enviar, la app te muestra exactamente qué saldrá. Los montos individuales, las fechas y tu historial no se envían. Sin `anthropic_api_key` no sale nada de tu Drive.
 
 ## Licencia
 
