@@ -1,15 +1,18 @@
 """Pestaña «Importar»: sube un estado de cuenta, revisa la clasificación y guarda.
 
 Flujo:
-  1. Se lee el PDF y se valida (los saldos deben cuadrar).
+  1. Se lee el PDF y se valida (los saldos deben cuadrar). Una franja resume el resultado.
   2. Se omiten los movimientos ya importados (misma clave).
   3. Los comercios sin regla se clasifican una sola vez en una tabla agrupada;
      eso crea reglas que se guardan y se reutilizan en los próximos estados.
      Opcional: con una API key de Anthropic, la IA propone esas categorías (con datos enmascarados).
-4. Revisas fila por fila, marcas ✅ las que quieres y se guardan en Movimientos.
+  4. Revisas fila por fila, marcas ✅ las que quieres y se guardan en Movimientos.
+  5. Pantalla de éxito con acceso directo al resumen del mes importado.
 """
 
 from __future__ import annotations
+
+from collections import Counter
 
 import pandas as pd
 import streamlit as st
@@ -23,6 +26,16 @@ CATEGORIAS_SUGERIDAS = [
     "Supermercado", "Restaurantes y delivery", "Gimnasio", "Comisiones bancarias",
     "Transferencia entre cuentas", "Pago de tarjeta", "Salario", "Inversiones",
 ]
+# Tipo y clase que implica cada categoría conocida (se completa con tu historial y tus reglas).
+PERFIL_BASE = {
+    "Transferencia entre cuentas": ("Transferencia", "—"),
+    "Pago de tarjeta": ("Transferencia", "—"),
+    "Salario": ("Ingreso", "—"),
+    "Freelance": ("Ingreso", "—"),
+    "Inversiones": ("Ingreso", "—"),
+}
+MESES_LARGOS = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio",
+                "agosto", "septiembre", "octubre", "noviembre", "diciembre"]
 
 
 @st.cache_data(show_spinner="Leyendo el PDF…")
@@ -37,8 +50,50 @@ def _coherente(tipo: str | None, clase: str | None) -> tuple[str, str]:
     return tipo, "—"
 
 
-def pestana_importar(movs: pd.DataFrame, categorias_base: list[str], dinero) -> None:
+def _perfil_categorias(movs: pd.DataFrame, reglas: list[dict]) -> dict[str, tuple[str, str]]:
+    """categoría -> (tipo, clase) según tu historial; las ambiguas (p. ej. «Otros») se omiten."""
+    perfil = dict(PERFIL_BASE)
+    for cat, sub in movs[movs["categoria"].astype(str) != ""].groupby("categoria"):
+        if sub["tipo"].nunique() == 1:
+            perfil[cat] = Counter(zip(sub["tipo"], sub["clase"])).most_common(1)[0][0]
+    for r in reglas:
+        perfil[r["categoria"]] = _coherente(r["tipo"], r["clase"])
+    return perfil
+
+
+def _periodo_de(estado: parser_bg.Estado, fechas) -> pd.Period:
+    if estado.periodo:
+        return pd.Period(f"{estado.periodo[0]}-{estado.periodo[1]:02d}", "M")
+    return Counter(pd.Period(f, "M") for f in fechas).most_common(1)[0][0]
+
+
+def _pantalla_exito(ok: dict, nombre_mes) -> None:
+    with st.container(border=True):
+        st.success(
+            f"Listo: se importaron **{ok['n']}** movimientos de **{MESES_LARGOS[ok['mes'].month - 1]} {ok['mes'].year}**"
+            + (f" y se guardaron **{ok['reglas']}** regla(s) nueva(s)." if ok["reglas"] else ".")
+        )
+        c1, c2, c3 = st.columns(3)
+        c1.metric("Gastos", ok["gastos"])
+        c2.metric("Ingresos", ok["ingresos"])
+        c3.metric("Transferencias (no cuentan)", ok["transferencias"])
+        b1, b2, _ = st.columns([2, 2, 3])
+        if b1.button(f"📊 Ver resumen de {nombre_mes(ok['mes'])}", type="primary"):
+            st.session_state["ir_a_mes"] = ok["mes"]
+            st.session_state["abrir_resumen"] = True
+            del st.session_state["imp_ok"]
+            st.rerun()
+        if b2.button("Importar otro estado"):
+            del st.session_state["imp_ok"]
+            st.rerun()
+
+
+def pestana_importar(movs: pd.DataFrame, categorias_base: list[str], dinero, nombre_mes) -> None:
     st.subheader("Importar estado de cuenta")
+    if "imp_ok" in st.session_state:
+        _pantalla_exito(st.session_state["imp_ok"], nombre_mes)
+        return
+
     n = st.session_state.get("imp_n", 0)  # cambiar la clave del uploader lo vacía
     archivo = st.file_uploader("Estado de cuenta de Banco General (PDF)", type="pdf", key=f"imp_pdf_{n}")
     if archivo is None:
@@ -49,14 +104,10 @@ def pestana_importar(movs: pd.DataFrame, categorias_base: list[str], dinero) -> 
         return
 
     estado = _leer(archivo.getvalue())
-    if estado.cuenta or estado.titular:
-        st.caption(f"{estado.banco} · cuenta {estado.cuenta} · {estado.titular}")
     for e in estado.errores:
         st.error(e)
     if estado.errores:
         st.stop()
-    for a in estado.avisos:
-        st.info(a)
 
     # --- Movimientos nuevos (sin los ya importados) ---
     existentes = set(movs["clave"]) - {""}
@@ -68,26 +119,46 @@ def pestana_importar(movs: pd.DataFrame, categorias_base: list[str], dinero) -> 
             continue
         filas.append({
             "clave": clave, "fecha": m.fecha, "original": m.descripcion,
-            "descripcion": cl.limpiar(m.descripcion), "monto_banco": m.monto,
+            "descripcion": cl.limpiar(m.descripcion), "monto_banco": m.monto, "fuera": m.fuera_periodo,
         })
-    st.write(f"**{len(filas)}** movimientos nuevos" + (f" · {repetidos} ya importados (omitidos)" if repetidos else ""))
-    if not filas:
-        return
-    base = pd.DataFrame(filas)
 
     reglas = sheets.leer_reglas()
+    perfil = _perfil_categorias(movs, reglas)
+    base = pd.DataFrame(filas)
+    clasif0 = [cl.clasificar(r.original, r.monto_banco, estado.titular, reglas) for r in base.itertuples()]
+    resueltos = sum(c.origen != "sin clasificar" for c in clasif0)
+
+    # --- Resumen ---
+    with st.container(border=True):
+        st.markdown(f"**{estado.banco}** · cuenta {estado.cuenta} · {estado.titular}")
+        c1, c2, c3, c4 = st.columns(4)
+        if estado.periodo:
+            c1.metric("Periodo", f"{MESES_LARGOS[estado.periodo[1] - 1].capitalize()} {estado.periodo[0]}")
+        c2.metric("Movimientos nuevos", len(filas),
+                  delta=f"{repetidos} ya importados" if repetidos else None, delta_color="off")
+        c3.metric("Saldos", "✅ Cuadran",
+                  help=f"Saldo inicial ${estado.saldo_inicial:,.2f} → final ${estado.saldo_final:,.2f}"
+                  if estado.saldo_inicial is not None and estado.saldo_final is not None else None)
+        c4.metric("Resueltos solos", f"{resueltos} de {len(filas)}" if filas else "—",
+                  help="Los clasifican tus reglas aprendidas y las reglas integradas del banco.")
+    for a in estado.avisos:
+        st.caption(f"ℹ️ {a} Vienen desmarcados en la revisión.")
+    if not filas:
+        st.info("Todos los movimientos de este PDF ya estaban importados.")
+        return
+
     categorias = sorted(
         set(categorias_base) | set(CATEGORIAS_SUGERIDAS) | {r["categoria"] for r in reglas}
         | set(movs["categoria"].astype(str)) - {""}
     )
-    extra = st.text_input(
-        "Categorías nuevas (separadas por coma)", key=f"imp_extra_{archivo.file_id}",
-        help="Aparecen en las listas de abajo.",
-    )
+    with st.expander("➕ Crear categorías nuevas"):
+        extra = st.text_input(
+            "Separadas por coma", key=f"imp_extra_{archivo.file_id}",
+            help="Aparecen en las listas de abajo. La IA también puede proponer categorías nuevas.",
+        )
     categorias = sorted(set(categorias) | {c.strip() for c in extra.split(",") if c.strip()})
 
     # --- Paso 1: comercios sin regla, agrupados ---
-    clasif0 = [cl.clasificar(r.original, r.monto_banco, estado.titular, reglas) for r in base.itertuples()]
     sin_regla = base.assign(
         patron=[cl.normalizar(o) for o in base["original"]],
         tipo=[c.tipo for c in clasif0],
@@ -95,16 +166,10 @@ def pestana_importar(movs: pd.DataFrame, categorias_base: list[str], dinero) -> 
     ).query("pendiente")
     nuevas: list[dict] = []
     if not sin_regla.empty:
-        st.markdown("#### 1. Clasifica los comercios nuevos (una vez)")
-        st.caption(
-            "Cada fila agrupa movimientos iguales. Elige la categoría y se aplicará a todos; "
-            "además se guarda como regla. Puedes **acortar el patrón** para que cubra variantes "
-            "(p. ej. `ACH XPRESS A LUIS ORTEGA`). Las filas sin categoría quedan para la revisión manual."
-        )
+        st.markdown("#### 1. Clasifica los comercios nuevos (una sola vez)")
         grupos = (
             sin_regla.groupby("patron", as_index=False)
             .agg(veces=("clave", "size"), total=("monto_banco", "sum"), tipo=("tipo", "first"))
-            .sort_values(["veces", "total"], ascending=[False, True])
         )
         grupos["clase"] = grupos["tipo"].map(lambda t: "Variable" if t == "Gasto" else "—")
         grupos["categoria"] = None
@@ -112,46 +177,67 @@ def pestana_importar(movs: pd.DataFrame, categorias_base: list[str], dinero) -> 
 
         # --- Sugerencias opcionales de la IA ---
         clave_ia = f"imp_ia_{archivo.file_id}_{len(reglas)}"
-        sugeridas: dict = st.session_state.get(clave_ia, {})
         lista = llm.enviables(grupos[["patron", "veces", "total"]].to_dict("records"), estado.titular)
         if llm.disponible():
-            with st.expander("✨ Sugerir categorías con IA"):
+            def pedir_ia() -> None:
+                try:
+                    with st.spinner("Consultando a Claude…"):
+                        st.session_state[clave_ia] = llm.sugerir(lista, estado.titular, categorias, reglas)
+                    st.rerun()
+                except llm.ErrorIA as e:
+                    st.error(str(e))
+
+            b1, b2 = st.columns([2, 3], vertical_alignment="center")
+            if b1.button(f"✨ Sugerir {len(lista)} categorías con IA", type="primary",
+                         disabled=not lista, key=f"btn_{clave_ia}"):
+                pedir_ia()
+            auto = b2.checkbox("Sugerir automáticamente al subir", key="imp_auto_ia")
+            intentos = st.session_state.setdefault("imp_ia_intentos", set())
+            if auto and lista and clave_ia not in st.session_state and clave_ia not in intentos:
+                intentos.add(clave_ia)  # un solo intento automático por archivo, aunque falle
+                pedir_ia()
+            with st.expander("Ver qué se enviará a Anthropic"):
                 st.caption(
-                    "Se envían a Anthropic solo las descripciones **enmascaradas** (sin números de "
-                    "cuenta ni tarjeta, sin tu nombre y sin nombres de terceros), con tus reglas "
-                    "confirmadas como ejemplos. Las sugerencias llegan rellenadas: revísalas, "
-                    "nada se guarda hasta que importes."
+                    "Solo estas descripciones **enmascaradas** (sin números de cuenta ni tarjeta, sin tu "
+                    "nombre y sin nombres de terceros), junto con tus reglas confirmadas como ejemplos. "
+                    "Las sugerencias llegan rellenadas: revísalas, nada se guarda hasta que importes."
                 )
                 st.dataframe(
                     pd.DataFrame(llm.preparar(lista, estado.titular)).drop(columns="id"),
                     hide_index=True, width="stretch", height=200,
                 )
-                if st.button(f"Sugerir {len(lista)} comercio(s) con IA", key=f"btn_{clave_ia}"):
-                    try:
-                        with st.spinner("Consultando a Claude…"):
-                            st.session_state[clave_ia] = llm.sugerir(lista, estado.titular, categorias, reglas)
-                        st.rerun()
-                    except llm.ErrorIA as e:
-                        st.error(str(e))
         else:
             st.caption(
                 "✨ Sugerencias con IA desactivadas (opcional): añade `anthropic_api_key` a "
                 "`.streamlit/secrets.toml` para activarlas."
             )
+        sugeridas: dict = st.session_state.get(clave_ia, {})
         for i, patron in grupos["patron"].items():
             if patron in sugeridas:
                 sg = sugeridas[patron]
                 grupos.loc[i, ["tipo", "clase", "categoria", "ia"]] = [sg["tipo"], sg["clase"], sg["categoria"], "✨"]
         categorias = sorted(set(categorias) | {sg["categoria"] for sg in sugeridas.values()})
+        # Pendientes primero (los ya sugeridos al final), y dentro de cada grupo los más frecuentes.
+        grupos = grupos.assign(_hecho=grupos["categoria"].notna()).sort_values(
+            ["_hecho", "veces", "total"], ascending=[True, False, True]
+        )
 
+        avanzado = st.toggle(
+            "Opciones avanzadas (tipo, clase y patrón)", key="imp_avanzado",
+            help="Por defecto, tipo y clase se deducen de la categoría. Aquí puedes cambiarlos y "
+                 "acortar el patrón para que una regla cubra variantes "
+                 "(p. ej. `ACH XPRESS A LUIS ORTEGA`).",
+        )
+        progreso = st.empty()
         editado = st.data_editor(
             grupos[["ia", "patron", "veces", "total", "tipo", "clase", "categoria"]],
             key=f"imp_grupos_{archivo.file_id}_{len(reglas)}_{len(sugeridas)}",
             hide_index=True, width="stretch",
-            disabled=["ia", "veces", "total"],
+            column_order=None if avanzado else ["ia", "patron", "veces", "total", "categoria"],
+            disabled=["ia", "veces", "total"] if avanzado else ["ia", "patron", "veces", "total", "tipo", "clase"],
             column_config={
                 "ia": st.column_config.TextColumn("IA", width="small"),
-                "patron": st.column_config.TextColumn("Patrón", required=True),
+                "patron": st.column_config.TextColumn("Comercio", required=True),
                 "veces": st.column_config.NumberColumn("Veces"),
                 "total": st.column_config.NumberColumn("Total", format="dollar"),
                 "tipo": st.column_config.SelectboxColumn("Tipo", options=cl.TIPOS, required=True),
@@ -159,21 +245,27 @@ def pestana_importar(movs: pd.DataFrame, categorias_base: list[str], dinero) -> 
                 "categoria": st.column_config.SelectboxColumn("Categoría", options=categorias),
             },
         )
-        for r in editado.itertuples():
-            patron = str(r.patron or "").strip().upper()
-            if r.categoria and len(patron) >= 3:
-                tipo, clase = _coherente(r.tipo, r.clase)
-                nuevas.append({"patron": patron, "tipo": tipo, "clase": clase, "categoria": r.categoria})
-        if nuevas:
-            st.caption(f"{len(nuevas)} regla(s) nueva(s) se guardarán al importar.")
+        for idx, r in editado.iterrows():
+            patron = str(r["patron"] or "").strip().upper()
+            if r["categoria"] and len(patron) >= 3:
+                if avanzado:
+                    tipo, clase = _coherente(r["tipo"], r["clase"])
+                else:
+                    tipo, clase = perfil.get(r["categoria"]) or _coherente(grupos.at[idx, "tipo"], grupos.at[idx, "clase"])
+                nuevas.append({"patron": patron, "tipo": tipo, "clase": clase, "categoria": r["categoria"]})
+        hechos = int(editado["categoria"].fillna("").astype(bool).sum())
+        progreso.progress(
+            hechos / len(editado), text=f"{hechos} de {len(editado)} clasificados"
+            + ("" if hechos == len(editado) else " · los demás quedan para la revisión manual"),
+        )
 
     # --- Paso 2: revisión fila por fila ---
     todas = reglas + nuevas
     clasif = [cl.clasificar(r.original, r.monto_banco, estado.titular, todas) for r in base.itertuples()]
     revision = pd.DataFrame({
-        "Importar": [bool(c.categoria) for c in clasif],
+        "Importar": [bool(c.categoria) and not f for c, f in zip(clasif, base["fuera"])],
         "Fecha": base["fecha"],
-        "Descripción": base["descripcion"],
+        "Descripción": [("📅 " if f else "") + d for d, f in zip(base["descripcion"], base["fuera"])],
         "Monto": base["monto_banco"],
         "Tipo": [c.tipo for c in clasif],
         "Clase": [c.clase for c in clasif],
@@ -183,7 +275,8 @@ def pestana_importar(movs: pd.DataFrame, categorias_base: list[str], dinero) -> 
     st.markdown("#### 2. Revisa y marca lo que quieres guardar")
     st.caption(
         "Tipo **Transferencia** = movimiento entre tus cuentas o pago de tu tarjeta: se guarda pero "
-        "no cuenta como ingreso ni gasto. Un abono de comercio (reembolso) se guarda como gasto negativo."
+        "no cuenta como ingreso ni gasto. Un abono de comercio (reembolso) se guarda como gasto negativo. "
+        "📅 = movimiento de otro mes."
     )
     ed = st.data_editor(
         revision,
@@ -202,9 +295,7 @@ def pestana_importar(movs: pd.DataFrame, categorias_base: list[str], dinero) -> 
 
     elegidos = ed[ed["Importar"]]
     sin_cat = elegidos[elegidos["Categoría"].isna() | (elegidos["Categoría"] == "")]
-    guardados = [
-        cl.monto_guardado(r.Tipo, r.Monto) for r in elegidos.itertuples()
-    ]
+    guardados = [cl.monto_guardado(r.Tipo, r.Monto) for r in elegidos.itertuples()]
     gasto = sum(m for m, t in zip(guardados, elegidos["Tipo"]) if t == "Gasto")
     ingreso = sum(m for m, t in zip(guardados, elegidos["Tipo"]) if t == "Ingreso")
     c1, c2, c3 = st.columns(3)
@@ -226,6 +317,13 @@ def pestana_importar(movs: pd.DataFrame, categorias_base: list[str], dinero) -> 
         sheets.agregar_movimientos(a_guardar)
         if nuevas:
             sheets.guardar_reglas(nuevas)
+        por_tipo = Counter(m["tipo"] for m in a_guardar)
+        st.session_state["imp_ok"] = {
+            "n": len(a_guardar), "reglas": len(nuevas),
+            "mes": _periodo_de(estado, [m["fecha"] for m in a_guardar]),
+            "gastos": dinero(sum(m["monto"] for m in a_guardar if m["tipo"] == "Gasto")),
+            "ingresos": dinero(sum(m["monto"] for m in a_guardar if m["tipo"] == "Ingreso")),
+            "transferencias": por_tipo["Transferencia"],
+        }
         st.session_state["imp_n"] = n + 1
-        st.toast(f"{len(a_guardar)} movimientos importados ✅")
         st.rerun()

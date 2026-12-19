@@ -66,8 +66,17 @@ mes_actual = pd.Period(hoy, "M")
 # ---------------------------------------------------------------------------
 # Selector de mes
 # ---------------------------------------------------------------------------
-meses_disponibles = sorted(set(movs["mes"]) | {mes_actual}, reverse=True)
-mes = st.sidebar.selectbox("Mes", meses_disponibles, format_func=nombre_mes)
+# Tras importar se salta al mes importado. Si no, se abre en el último mes cerrado
+# (el anterior al actual) o, si no tiene datos, en el último mes con datos.
+con_datos = sorted(set(movs["mes"]), reverse=True)
+if "ir_a_mes" in st.session_state:
+    st.session_state["mes_sel"] = st.session_state.pop("ir_a_mes")
+elif "mes_sel" not in st.session_state:
+    st.session_state["mes_sel"] = (
+        mes_actual - 1 if (mes_actual - 1) in con_datos else (con_datos[0] if con_datos else mes_actual)
+    )
+meses_disponibles = sorted(set(con_datos) | {mes_actual, st.session_state["mes_sel"]}, reverse=True)
+mes = st.sidebar.selectbox("Mes", meses_disponibles, format_func=nombre_mes, key="mes_sel")
 st.sidebar.caption("Datos guardados en Google Sheets.")
 st.sidebar.caption("🌗 Día / noche: menú ⋮ (arriba a la derecha) → Settings.")
 if st.sidebar.button("🔄 Recargar datos"):
@@ -86,8 +95,10 @@ ahorro = ingresos - gastos
 presupuesto = sheets.presupuesto_del_mes(historial_pres, mes)  # vigente en el mes elegido
 total_presupuesto = presupuesto["monto"].sum()
 
+# Cambiar `default` renueva el elemento: así el botón «Ver resumen» de Importar abre esa pestaña.
 tab_resumen, tab_registrar, tab_importar, tab_movs, tab_pres = st.tabs(
-    ["📊 Resumen", "➕ Registrar", "📥 Importar", "📋 Movimientos", "🎯 Presupuesto"]
+    ["📊 Resumen", "➕ Registrar", "📥 Importar", "📋 Movimientos", "🎯 Presupuesto"],
+    default="📊 Resumen" if st.session_state.pop("abrir_resumen", False) else None,
 )
 
 # ---------------------------------------------------------------------------
@@ -280,6 +291,7 @@ with tab_importar:
         movs,
         sorted(set(CATEGORIAS_GASTO) | set(CATEGORIAS_INGRESO) | set(historial_pres["categoria"])),
         dinero,
+        nombre_mes,
     )
 
 # ---------------------------------------------------------------------------
