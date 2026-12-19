@@ -14,7 +14,9 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
-TIPOS = ["Gasto", "Ingreso", "Transferencia"]
+TIPOS = ["Gasto", "Ingreso", "Ahorro utilizado", "Transferencia"]
+CATEGORIA_AHORRO = "Ahorros utilizados"  # entra desde tus otras cuentas
+CATEGORIA_ENVIO = "Envío a otra cuenta"  # sale hacia tus otras cuentas
 CLASES = ["Variable", "Fijo", "—"]
 
 # Sufijo con la tarjeta enmascarada que Banco General añade a las compras:
@@ -68,10 +70,10 @@ def _integrada(norm: str, monto: float, titular: str) -> Clasificacion | None:
     partes = nombre.split()
     es_mio = bool(nombre) and nombre in norm
 
-    if es_mio and "ENTRE CUENTAS" in norm:
-        return Clasificacion("Transferencia", "—", "Transferencia entre cuentas", "integrada")
-    if es_mio and "YAPPY" in norm:
-        return Clasificacion("Transferencia", "—", "Transferencia entre cuentas", "integrada")
+    if es_mio and ("ENTRE CUENTAS" in norm or "YAPPY" in norm):
+        if monto > 0:  # dinero que entra a esta cuenta desde tus otras cuentas: ahorro usado
+            return Clasificacion("Ahorro utilizado", "—", CATEGORIA_AHORRO, "integrada")
+        return Clasificacion("Transferencia", "—", CATEGORIA_ENVIO, "integrada")
     # "BANCA MOVIL PAGO VISA 4000-... ANA PEREZ": pago de tu propia tarjeta (nombre abreviado)
     if "PAGO VISA" in norm and partes and partes[0] in norm and any(p in norm for p in partes[1:]):
         return Clasificacion("Transferencia", "—", "Pago de tarjeta", "integrada")
@@ -102,6 +104,22 @@ def monto_guardado(tipo: str, monto_banco: float) -> float:
     """Monto positivo para la hoja. Un reembolso queda negativo y resta del gasto."""
     if tipo == "Gasto":
         return round(-monto_banco, 2)
-    if tipo == "Ingreso":
+    if tipo in ("Ingreso", "Ahorro utilizado"):
         return round(monto_banco, 2)
     return round(abs(monto_banco), 2)
+
+
+def reclasificar_guardado(tipo: str, categoria: str, descripcion: str) -> tuple[str, str, str] | None:
+    """Para movimientos ya guardados como «Transferencia entre cuentas» (sin dirección en la hoja):
+    la descripción del banco dice «TRANSFERENCIA DE …» (entra) o «TRANSFERENCIA A …» (sale).
+    Devuelve (tipo, clase, categoria) nuevos, o None si no aplica o no se puede saber."""
+    if tipo != "Transferencia" or categoria != "Transferencia entre cuentas":
+        return None
+    norm = normalizar(descripcion)
+    if "ENTRE CUENTAS" not in norm:
+        return None
+    if re.search(r"\bTRANSFERENCIA DE\b", norm):
+        return "Ahorro utilizado", "—", CATEGORIA_AHORRO
+    if re.search(r"\bTRANSFERENCIA A\b", norm):
+        return "Transferencia", "—", CATEGORIA_ENVIO
+    return None
