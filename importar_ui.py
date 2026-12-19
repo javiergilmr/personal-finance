@@ -24,12 +24,14 @@ import sheets
 
 CATEGORIAS_SUGERIDAS = [
     "Supermercado", "Restaurantes y delivery", "Gimnasio", "Comisiones bancarias",
-    "Transferencia entre cuentas", "Pago de tarjeta", "Salario", "Inversiones",
+    cl.CATEGORIA_ENVIO, "Pago de tarjeta", "Salario", "Inversiones", cl.CATEGORIA_AHORRO,
 ]
 # Tipo y clase que implica cada categoría conocida (se completa con tu historial y tus reglas).
 PERFIL_BASE = {
     "Transferencia entre cuentas": ("Transferencia", "—"),
+    cl.CATEGORIA_ENVIO: ("Transferencia", "—"),
     "Pago de tarjeta": ("Transferencia", "—"),
+    cl.CATEGORIA_AHORRO: ("Ahorro utilizado", "—"),
     "Salario": ("Ingreso", "—"),
     "Freelance": ("Ingreso", "—"),
     "Inversiones": ("Ingreso", "—"),
@@ -69,10 +71,11 @@ def _pantalla_exito(ok: dict, nombre_mes) -> None:
             f"Listo: se importaron **{ok['n']}** movimientos de **{MESES_LARGOS[ok['mes'].month - 1]} {ok['mes'].year}**"
             + (f" y se guardaron **{ok['reglas']}** regla(s) nueva(s)." if ok["reglas"] else ".")
         )
-        c1, c2, c3 = st.columns(3)
+        c1, c2, c3, c4 = st.columns(4)
         c1.metric("Gastos", ok["gastos"])
         c2.metric("Ingresos", ok["ingresos"])
-        c3.metric("Transferencias (no cuentan)", ok["transferencias"])
+        c3.metric("Ahorros utilizados", ok["ahorros"])
+        c4.metric("Transferencias (no cuentan)", ok["transferencias"])
         b1, b2, _ = st.columns([2, 2, 3])
         if b1.button(f"📊 Ver resumen de {nombre_mes(ok['mes'])}", type="primary"):
             st.session_state["ir_a_mes"] = ok["mes"]
@@ -270,7 +273,8 @@ def pestana_importar(movs: pd.DataFrame, categorias_base: list[str], dinero, nom
     })
     st.markdown("#### 2. Revisa y marca lo que quieres guardar")
     st.caption(
-        "Tipo **Transferencia** = movimiento entre tus cuentas o pago de tu tarjeta: se guarda pero "
+        "Tipo **Ahorro utilizado** = dinero que entra desde tus otras cuentas para cubrir gastos "
+        "(no es ingreso). Tipo **Transferencia** = salida hacia tus otras cuentas («Envío a otra cuenta») o pago de tu tarjeta: se guarda pero "
         "no cuenta como ingreso ni gasto. Un abono de comercio (reembolso) se guarda como gasto negativo. "
         "📅 = movimiento de otro mes."
     )
@@ -294,10 +298,12 @@ def pestana_importar(movs: pd.DataFrame, categorias_base: list[str], dinero, nom
     guardados = [cl.monto_guardado(r.Tipo, r.Monto) for r in elegidos.itertuples()]
     gasto = sum(m for m, t in zip(guardados, elegidos["Tipo"]) if t == "Gasto")
     ingreso = sum(m for m, t in zip(guardados, elegidos["Tipo"]) if t == "Ingreso")
-    c1, c2, c3 = st.columns(3)
+    ahorro_usado = sum(m for m, t in zip(guardados, elegidos["Tipo"]) if t == "Ahorro utilizado")
+    c1, c2, c3, c4 = st.columns(4)
     c1.metric("Seleccionados", f"{len(elegidos)} de {len(ed)}")
     c2.metric("Gastos", dinero(gasto))
     c3.metric("Ingresos", dinero(ingreso))
+    c4.metric("Ahorros utilizados", dinero(ahorro_usado))
     if not sin_cat.empty:
         st.warning(f"{len(sin_cat)} movimiento(s) marcados no tienen categoría. Elígela o desmárcalos.")
 
@@ -319,6 +325,7 @@ def pestana_importar(movs: pd.DataFrame, categorias_base: list[str], dinero, nom
             "mes": _periodo_de(estado, [m["fecha"] for m in a_guardar]),
             "gastos": dinero(sum(m["monto"] for m in a_guardar if m["tipo"] == "Gasto")),
             "ingresos": dinero(sum(m["monto"] for m in a_guardar if m["tipo"] == "Ingreso")),
+            "ahorros": dinero(sum(m["monto"] for m in a_guardar if m["tipo"] == "Ahorro utilizado")),
             "transferencias": por_tipo["Transferencia"],
         }
         st.session_state["imp_n"] = n + 1

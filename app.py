@@ -86,9 +86,14 @@ if st.sidebar.button("🔄 Recargar datos"):
     sheets.leer_reglas.clear()
     st.rerun()
 
+importados = movs.loc[movs["clave"].astype(str) != "", "fecha"]  # los que vienen de un PDF
+ultimo_banco = importados.max().date() if not importados.empty else None
 del_mes = movs[movs["mes"] == mes]
 gastos_mes = del_mes[del_mes["tipo"] == "Gasto"]
 ingresos = del_mes.loc[del_mes["tipo"] == "Ingreso", "monto"].sum()
+ahorros_usados = del_mes.loc[del_mes["tipo"] == "Ahorro utilizado", "monto"].sum()
+enviado = del_mes.loc[(del_mes["tipo"] == "Transferencia") & (del_mes["categoria"] == cl.CATEGORIA_ENVIO),
+                      "monto"].sum()
 gastos = gastos_mes["monto"].sum()
 fijos = gastos_mes.loc[gastos_mes["clase"] == "Fijo", "monto"].sum()
 variables = gastos_mes.loc[gastos_mes["clase"] == "Variable", "monto"].sum()
@@ -107,13 +112,29 @@ tab_resumen, tab_registrar, tab_importar, tab_movs, tab_pres = st.tabs(
 # ---------------------------------------------------------------------------
 with tab_resumen:
     st.subheader(nombre_mes(mes))
-    c1, c2, c3, c4, c5 = st.columns(5)
+    if ultimo_banco is not None:
+        dias = (hoy - ultimo_banco).days
+        st.caption(
+            f"🏦 Datos del banco al **{ultimo_banco:%d/%m/%Y}** "
+            + ("(hoy)" if dias == 0 else f"(hace {dias} día{'s' if dias != 1 else ''})")
+            + " · último movimiento importado de un estado de cuenta."
+        )
+    else:
+        st.caption("🏦 Aún no has importado ningún estado de cuenta.")
+    c1, c2, c4, c5, c6, c7 = st.columns(6)
     c1.metric("Ingresos", dinero(ingresos))
-    c2.metric("Gastos totales", dinero(gastos))
-    c3.metric("Gastos fijos", dinero(fijos))
-    c4.metric("Gastos variables", dinero(variables))
+    c2.metric("Ahorros utilizados", dinero(ahorros_usados),
+              help="Dinero que pasaste de tus otras cuentas a la principal (para compras grandes). "
+                   "No cuenta como ingreso ni cambia el Ahorro del mes.")
+    # «Enviado a otras cuentas» (`enviado`) está calculado pero oculto; para mostrarlo: añadir una
+    # columna más y c3.metric("Enviado a otras cuentas", dinero(enviado)).
+    c4.metric("Gastos totales", dinero(gastos))
+    c5.metric("Gastos fijos", dinero(fijos))
+    c6.metric("Gastos variables", dinero(variables))
     tasa = f"{ahorro / ingresos:.0%} de los ingresos" if ingresos else None
-    c5.metric("Ahorro", dinero(ahorro), delta=tasa, delta_color="off")
+    c7.metric("Ahorro", dinero(ahorro), delta=tasa, delta_color="off",
+              help="Ingresos − Gastos totales del mes. No suma los ahorros utilizados "
+                   "ni cuenta las transferencias entre tus cuentas.")
 
     if total_presupuesto:
         usado = gastos / total_presupuesto
@@ -384,7 +405,8 @@ with tab_movs:
 with tab_pres:
     st.subheader(f"Presupuesto de {nombre_mes(mes)}")
     st.caption(
-        "Los cambios se aplican **desde este mes en adelante**, hasta que los vuelvas a cambiar. "
+        "Elige al guardar: **desde este mes en adelante** (hasta que lo vuelvas a cambiar) o "
+        "**solo para este mes** (un extra puntual; el mes siguiente vuelve a su valor). "
         "Los meses anteriores conservan su presupuesto. Añade filas con el + de abajo; "
         "para quitar una categoría, borra su fila."
     )
@@ -403,8 +425,13 @@ with tab_pres:
         },
     )
     st.metric("Total presupuestado", dinero(pd.to_numeric(editado["monto"], errors="coerce").fillna(0).sum()))
-    if st.button(f"Guardar presupuesto desde {nombre_mes(mes)}", type="primary"):
-        n = sheets.guardar_presupuesto(mes, editado)
+    with st.container(horizontal=True):
+        desde_aqui = st.button(f"Guardar desde {nombre_mes(mes)}", type="primary",
+                               help="Aplica a este mes y a los siguientes.")
+        solo_mes = st.button(f"Solo para {nombre_mes(mes)}",
+                             help="Aplica solo a este mes; el siguiente vuelve al valor que tenía.")
+    if desde_aqui or solo_mes:
+        n = sheets.guardar_presupuesto(mes, editado, solo_este_mes=solo_mes)
         st.toast(f"Presupuesto guardado: {n} categoría(s) cambiada(s) ✅" if n else "No había cambios")
         st.rerun()
 

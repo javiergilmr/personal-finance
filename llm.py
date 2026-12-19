@@ -81,10 +81,11 @@ SISTEMA = """\
 Clasificas movimientos de un estado de cuenta bancario de Panamá (USD) para una app de \
 finanzas personales. Recibes comercios agrupados y devuelves, para cada uno, tipo, clase y categoría.
 
-- tipo: "Gasto", "Ingreso" o "Transferencia" (dinero entre cuentas propias o pago de tu tarjeta; \
-no es ingreso ni gasto).
+- tipo: "Gasto", "Ingreso", "Ahorro utilizado" (dinero que entra desde otras cuentas propias para \
+cubrir gastos; solo si el texto lo indica claramente) o "Transferencia" (dinero entre cuentas propias o \
+pago de tu tarjeta; no es ingreso ni gasto).
 - clase: "Fijo" si se repite cada mes con monto parecido (renta, suscripciones, teléfono, gimnasio); \
-"Variable" si cambia; "—" para Ingreso y Transferencia.
+"Variable" si cambia; "—" para Ingreso, Ahorro utilizado y Transferencia.
 - categoria: usa preferentemente una de las categorías existentes. Crea una nueva solo si ninguna \
 encaja: nombre corto, en español, en singular o plural como las demás.
 - Los textos pueden traer marcadores de privacidad: [PERSONA] (nombre de una persona), \
