@@ -84,10 +84,27 @@ class ClasificadorTest(unittest.TestCase):
         self.assertEqual(cl.limpiar("SMARTFIT -I--4111-22XX-XXXX-5678"), "SMARTFIT")
 
     def test_transferencia_propia_y_pago_tarjeta(self):
-        r = self.c("BANCA MOVIL TRANSFERENCIA DE 1 ANA PEREZ LOPEZ ENTRE CUENTAS", 50)
+        r = self.c("BANCA MOVIL TRANSFERENCIA A 1 ANA PEREZ LOPEZ ENTRE CUENTAS", -50)
         self.assertEqual((r.tipo, r.origen), ("Transferencia", "integrada"))
         r = self.c("BANCA MOVIL PAGO VISA 4000-12XX-XXXX-1234 ANA PEREZ", -20)
         self.assertEqual(r.categoria, "Pago de tarjeta")
+
+    def test_dinero_que_entra_desde_mis_cuentas_es_ahorro_utilizado(self):
+        r = self.c("BANCA MOVIL TRANSFERENCIA DE 1 ANA PEREZ LOPEZ ENTRE CUENTAS", 400)
+        self.assertEqual((r.tipo, r.categoria, r.origen), ("Ahorro utilizado", "Ahorros utilizados", "integrada"))
+        r = self.c("YAPPY BG DE ANA PEREZ LOPEZ", 100)
+        self.assertEqual(r.tipo, "Ahorro utilizado")
+        self.assertEqual(cl.monto_guardado("Ahorro utilizado", 400), 400)
+        self.assertEqual(cl.coherente("Ahorro utilizado", "Fijo"), ("Ahorro utilizado", "—"))
+
+    def test_reclasifica_lo_ya_guardado_por_la_direccion_del_texto(self):
+        f = cl.reclasificar_guardado
+        self.assertEqual(f("Transferencia", "Transferencia entre cuentas",
+                           "BANCA MOVIL TRANSFERENCIA DE 0123 ANA ENTRE CUENTAS")[0], "Ahorro utilizado")
+        self.assertEqual(f("Transferencia", "Transferencia entre cuentas",
+                           "BANCA MOVIL TRANSFERENCIA A 0123 ANA ENTRE CUENTAS")[2], "Envío a otra cuenta")
+        self.assertIsNone(f("Transferencia", "Pago de tarjeta", "BANCA MOVIL PAGO VISA"))
+        self.assertIsNone(f("Gasto", "Transferencia entre cuentas", "TRANSFERENCIA A X ENTRE CUENTAS"))
 
     def test_homonimo_no_es_transferencia_propia(self):
         r = self.c("YAPPY BG A PEREZ ANA MARIA", -5)  # otra persona: no coincide el nombre completo

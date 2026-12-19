@@ -42,5 +42,46 @@ class ActualizarTest(unittest.TestCase):
         self.assertEqual(hoja.lotes, [])
 
 
+class HojaPresupuesto:
+    def __init__(self):
+        self.filas = None
+
+    def batch_clear(self, rangos):
+        pass
+
+    def update(self, filas, celda, value_input_option=None):
+        self.filas = filas
+
+
+class PresupuestoPorMesTest(unittest.TestCase):
+    def guardar(self, historial, mes, editado, solo):
+        import pandas as pd
+        hoja = HojaPresupuesto()
+        hist = pd.DataFrame(historial, columns=["categoria", "monto", "desde"])
+        with mock.patch.object(sheets, "_hoja", return_value=hoja), mock.patch.object(sheets, "_invalidar"), \
+                mock.patch.object(sheets, "leer_presupuesto", return_value=hist) as lp:
+            lp.clear = lambda: None
+            n = sheets.guardar_presupuesto(pd.Period(mes, "M"), pd.DataFrame(editado, columns=["categoria", "monto"]), solo)
+        return n, hoja.filas
+
+    def test_solo_este_mes_restituye_el_valor_el_mes_siguiente(self):
+        n, filas = self.guardar([["Comida", 100.0, ""]], "2026-12", [["Comida", 200.0]], True)
+        self.assertEqual(n, 1)
+        self.assertEqual(filas, [["Comida", 100.0, ""], ["Comida", 200.0, "2026-12"], ["Comida", 100.0, "2027-01"]])
+
+    def test_desde_este_mes_no_restituye(self):
+        _, filas = self.guardar([["Comida", 100.0, ""]], "2026-12", [["Comida", 200.0]], False)
+        self.assertEqual(filas, [["Comida", 100.0, ""], ["Comida", 200.0, "2026-12"]])
+
+    def test_respeta_un_cambio_ya_programado_para_el_mes_siguiente(self):
+        _, filas = self.guardar([["Comida", 100.0, ""], ["Comida", 150.0, "2027-01"]], "2026-12", [["Comida", 200.0]], True)
+        self.assertEqual(filas, [["Comida", 100.0, ""], ["Comida", 200.0, "2026-12"], ["Comida", 150.0, "2027-01"]])
+
+    def test_categoria_nueva_solo_este_mes_vuelve_a_cero(self):
+        _, filas = self.guardar([["Comida", 100.0, ""]], "2026-12", [["Comida", 100.0], ["Viaje", 300.0]], True)
+        self.assertIn(["Viaje", 300.0, "2026-12"], filas)
+        self.assertIn(["Viaje", 0.0, "2027-01"], filas)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -137,7 +137,7 @@ Cada `git push` a `main` actualiza la app publicada automáticamente.
 
 | Pestaña | Columnas |
 |---|---|
-| `Movimientos` | `id`, `fecha` (AAAA-MM-DD), `tipo` (Ingreso / Gasto / Transferencia), `clase` (Fijo / Variable), `categoria`, `descripcion`, `monto`, `clave` (identifica lo importado de un PDF) |
+| `Movimientos` | `id`, `fecha` (AAAA-MM-DD), `tipo` (Ingreso / Gasto / Ahorro utilizado / Transferencia; «Ahorro utilizado» es dinero que entra desde tus otras cuentas y no cuenta como ingreso), `clase` (Fijo / Variable), `categoria`, `descripcion`, `monto`, `clave` (identifica lo importado de un PDF) |
 | `Reglas` | `patron` (texto que debe contener la descripción), `tipo`, `clase`, `categoria` |
 | `Presupuesto` | `categoria`, `monto` (mensual), `desde` (AAAA-MM; vacío = desde siempre) |
 

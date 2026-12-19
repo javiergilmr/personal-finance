@@ -185,8 +185,11 @@ def borrar_movimiento(mov_id: str) -> None:
     _invalidar()
 
 
-def guardar_presupuesto(mes: pd.Period, editado: pd.DataFrame) -> int:
+def guardar_presupuesto(mes: pd.Period, editado: pd.DataFrame, solo_este_mes: bool = False) -> int:
     """Guarda el presupuesto editado para `mes` (aplica desde ese mes en adelante).
+
+    Con `solo_este_mes`, el cambio rige únicamente en `mes`: se añade además una fila en el mes
+    siguiente que restituye lo que ya valía allí (salvo que ese mes ya tenga su propio valor).
 
     Solo registra las categorías que cambian respecto al presupuesto vigente;
     las quitadas se guardan con monto 0. Los meses anteriores no se tocan.
@@ -212,6 +215,16 @@ def guardar_presupuesto(mes: pd.Period, editado: pd.DataFrame) -> int:
     resto = historial[~((historial["desde"] == clave) & historial["categoria"].isin(cambios))]
     filas = [[c, float(m), d] for c, m, d in zip(resto["categoria"], resto["monto"], resto["desde"])]
     filas += [[c, m, clave] for c, m in cambios.items()]
+    if solo_este_mes:
+        siguiente = str(mes + 1)
+        sig = presupuesto_del_mes(historial, mes + 1)  # lo que valdría el mes siguiente sin este cambio
+        sig = dict(zip(sig["categoria"], sig["monto"]))
+        ya_definidas = set(historial.loc[historial["desde"] == siguiente, "categoria"])
+        filas += [
+            [c, float(sig.get(c, 0.0)), siguiente]
+            for c, m in cambios.items()
+            if c not in ya_definidas and round(sig.get(c, 0.0), 2) != round(m, 2)
+        ]
     filas.sort(key=lambda f: (f[2], f[0]))
 
     hoja = _hoja(PRESUPUESTO)
