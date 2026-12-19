@@ -43,11 +43,7 @@ def _leer(contenido: bytes) -> parser_bg.Estado:
     return parser_bg.leer_pdf(contenido)
 
 
-def _coherente(tipo: str | None, clase: str | None) -> tuple[str, str]:
-    tipo = tipo if tipo in cl.TIPOS else "Gasto"
-    if tipo == "Gasto":
-        return tipo, clase if clase in ("Fijo", "Variable") else "Variable"
-    return tipo, "—"
+_coherente = cl.coherente
 
 
 def _perfil_categorias(movs: pd.DataFrame, reglas: list[dict]) -> dict[str, tuple[str, str]]:

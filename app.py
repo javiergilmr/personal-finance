@@ -11,6 +11,7 @@ import altair as alt
 import pandas as pd
 import streamlit as st
 
+import clasificador as cl
 import importar_ui
 import sheets
 
@@ -303,17 +304,68 @@ with tab_movs:
         st.caption("No hay movimientos este mes.")
     else:
         vista = del_mes.sort_values("fecha", ascending=False)
-        st.dataframe(
-            vista[["fecha", "tipo", "clase", "categoria", "descripcion", "monto"]],
+        st.caption(
+            "Puedes corregir **tipo, clase y categoría** directamente en la tabla. "
+            "La fecha, la descripción y el monto no se pueden cambiar."
+        )
+        cols_ed = ["tipo", "clase", "categoria"]
+        cats_ed = sorted(
+            set(CATEGORIAS_GASTO) | set(CATEGORIAS_INGRESO) | set(importar_ui.CATEGORIAS_SUGERIDAS)
+            | set(historial_pres["categoria"]) | set(movs["categoria"].astype(str)) - {""}
+        )
+        with st.expander("➕ Categoría nueva"):
+            nueva_cat = st.text_input("Nombre (aparece en la lista de categorías)", key="mov_cat_nueva")
+        if nueva_cat.strip():
+            cats_ed = sorted(set(cats_ed) | {nueva_cat.strip()})
+        n_ed = st.session_state.get("mov_edit_n", 0)  # subirlo reinicia la tabla tras guardar
+        editado = st.data_editor(
+            vista[["fecha", *cols_ed, "descripcion", "monto"]],
+            key=f"movs_{mes}_{n_ed}",
             hide_index=True,
             width="stretch",
+            disabled=["fecha", "descripcion", "monto"],
             column_config={
                 "fecha": st.column_config.DateColumn("Fecha", format="DD/MM/YYYY"),
-                "tipo": "Tipo", "clase": "Clase", "categoria": "Categoría",
+                "tipo": st.column_config.SelectboxColumn("Tipo", options=cl.TIPOS, required=True),
+                "clase": st.column_config.SelectboxColumn("Clase", options=cl.CLASES, required=True),
+                "categoria": st.column_config.SelectboxColumn("Categoría", options=cats_ed, required=True),
                 "descripcion": "Descripción",
                 "monto": st.column_config.NumberColumn("Monto", format="dollar"),
             },
         )
+        cambios = []
+        for i in editado.index:
+            ahora = editado.loc[i, cols_ed]
+            if (ahora != vista.loc[i, cols_ed]).any():
+                tipo, clase = cl.coherente(ahora["tipo"], ahora["clase"])
+                cambios.append({"id": vista.loc[i, "id"], "tipo": tipo, "clase": clase,
+                                "categoria": str(ahora["categoria"] or "").strip(),
+                                "descripcion": vista.loc[i, "descripcion"], "clave": vista.loc[i, "clave"],
+                                "monto": vista.loc[i, "monto"]})
+        if cambios:
+            st.info(f"{len(cambios)} movimiento(s) con cambios sin guardar.")
+            if any(c["tipo"] != "Gasto" and c["monto"] < 0 for c in cambios):
+                st.warning("Un reembolso (monto negativo) cambiado a Ingreso o Transferencia seguirá siendo negativo.")
+            recordar = st.checkbox(
+                "Recordar para los próximos estados de cuenta",
+                help="Actualiza la regla aprendida de ese comercio (solo para movimientos importados), "
+                     "así el próximo estado ya viene bien clasificado.",
+            )
+            if any(not c["categoria"] for c in cambios):
+                st.error("Todos los movimientos necesitan categoría.")
+            elif st.button("Guardar cambios", type="primary"):
+                sheets.actualizar_movimientos(cambios)
+                if recordar:
+                    reglas_nuevas = [
+                        {"patron": cl.normalizar(c["descripcion"]), "tipo": c["tipo"],
+                         "clase": c["clase"], "categoria": c["categoria"]}
+                        for c in cambios if c["clave"] and len(cl.normalizar(c["descripcion"])) >= 3
+                    ]
+                    if reglas_nuevas:
+                        sheets.guardar_reglas(reglas_nuevas)
+                st.session_state["mov_edit_n"] = n_ed + 1
+                st.toast(f"{len(cambios)} movimiento(s) actualizado(s) ✅")
+                st.rerun()
         with st.expander("🗑️ Borrar un movimiento"):
             opciones = {
                 r.id: f"{r.fecha:%d/%m} · {r.tipo} · {r.categoria} · {dinero(r.monto)}"

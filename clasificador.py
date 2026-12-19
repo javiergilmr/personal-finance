@@ -31,6 +31,14 @@ class Clasificacion:
     origen: str  # "regla" | "integrada" | "sin clasificar"
 
 
+def coherente(tipo: str | None, clase: str | None) -> tuple[str, str]:
+    """Combina tipo y clase válidos: solo el Gasto es Fijo/Variable; lo demás va con «—»."""
+    tipo = tipo if tipo in TIPOS else "Gasto"
+    if tipo == "Gasto":
+        return tipo, clase if clase in ("Fijo", "Variable") else "Variable"
+    return tipo, "—"
+
+
 def es_compra_con_tarjeta(descripcion: str) -> bool:
     return bool(RE_TARJETA.search(descripcion))
 

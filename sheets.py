@@ -158,6 +158,25 @@ def agregar_movimientos(movs: list[dict]) -> None:
         _invalidar()
 
 
+def actualizar_movimientos(cambios: list[dict]) -> int:
+    """Cambia tipo, clase y categoría de movimientos existentes (por `id`).
+
+    No toca fecha, descripción ni monto. Devuelve cuántos se actualizaron.
+    """
+    assert COLS_MOV[2:5] == ["tipo", "clase", "categoria"]  # columnas contiguas C:E
+    hoja = _hoja(MOVIMIENTOS)
+    fila_de = {v: i for i, v in enumerate(hoja.col_values(1), start=1)}
+    datos = []
+    for c in cambios:
+        fila = fila_de.get(str(c["id"]))
+        if fila:
+            datos.append({"range": f"C{fila}:E{fila}", "values": [[c["tipo"], c["clase"], c["categoria"]]]})
+    if datos:
+        hoja.batch_update(datos, value_input_option="RAW")
+    _invalidar()
+    return len(datos)
+
+
 def borrar_movimiento(mov_id: str) -> None:
     hoja = _hoja(MOVIMIENTOS)
     celda = hoja.find(mov_id, in_column=1)
