@@ -1,7 +1,8 @@
 """Capa de datos: Google Sheets como base de datos.
 
-La hoja de cálculo tiene dos pestañas (se crean solas si no existen):
-  - Movimientos: id | fecha | tipo | clase | categoria | descripcion | monto
+La hoja de cálculo tiene tres pestañas (se crean solas si no existen):
+  - Movimientos: id | fecha | tipo | clase | categoria | descripcion | monto | clave
+  - Reglas: patron | tipo | clase | categoria  (aprendidas al importar estados de cuenta)
   - Presupuesto: categoria | monto | desde
     Cada fila dice "a partir del mes `desde` (AAAA-MM), esta categoría tiene este
     presupuesto". `desde` vacío = desde siempre. El presupuesto de un mes es, para
@@ -19,8 +20,12 @@ import streamlit as st
 
 MOVIMIENTOS = "Movimientos"
 PRESUPUESTO = "Presupuesto"
-COLS_MOV = ["id", "fecha", "tipo", "clase", "categoria", "descripcion", "monto"]
-COLS_PRES = ["categoria", "monto", "desde"]  # "desde" se añadió después: va al final
+REGLAS = "Reglas"
+# "clave" y "desde" se añadieron después: van al final.
+# "clave" identifica movimientos importados de un estado de cuenta (evita duplicados).
+COLS_MOV = ["id", "fecha", "tipo", "clase", "categoria", "descripcion", "monto", "clave"]
+COLS_PRES = ["categoria", "monto", "desde"]
+COLS_REGLAS = ["patron", "tipo", "clase", "categoria"]
 
 
 CAMPOS_CUENTA = ["project_id", "private_key_id", "private_key", "client_email", "client_id"]
@@ -51,6 +56,7 @@ def _libro() -> gspread.Spreadsheet:
     libro = cliente.open_by_key(st.secrets["spreadsheet_id"])
     _asegurar_pestana(libro, MOVIMIENTOS, COLS_MOV)
     _asegurar_pestana(libro, PRESUPUESTO, COLS_PRES)
+    _asegurar_pestana(libro, REGLAS, COLS_REGLAS)
     return libro
 
 
@@ -76,6 +82,7 @@ def leer_movimientos() -> pd.DataFrame:
     filas = _hoja(MOVIMIENTOS).get_all_records(expected_headers=COLS_MOV)
     df = pd.DataFrame(filas, columns=COLS_MOV)
     df["id"] = df["id"].astype(str)
+    df["clave"] = df["clave"].astype(str)
     df["fecha"] = pd.to_datetime(df["fecha"], errors="coerce")
     df["monto"] = pd.to_numeric(df["monto"], errors="coerce").fillna(0.0)
     return df.dropna(subset=["fecha"])
@@ -91,6 +98,14 @@ def leer_presupuesto() -> pd.DataFrame:
     return df[df["categoria"] != ""]
 
 
+@st.cache_data(ttl=60)
+def leer_reglas() -> list[dict]:
+    """Reglas de clasificación aprendidas: [{patron, tipo, clase, categoria}]."""
+    filas = _hoja(REGLAS).get_all_records(expected_headers=COLS_REGLAS)
+    reglas = [{c: str(f[c]).strip() for c in COLS_REGLAS} for f in filas]
+    return [r for r in reglas if r["patron"] and r["categoria"]]
+
+
 def presupuesto_del_mes(historial: pd.DataFrame, mes: pd.Period) -> pd.DataFrame:
     """Presupuesto vigente en `mes`: [categoria, monto], solo montos > 0."""
     clave = str(mes)  # "AAAA-MM"; "" (desde siempre) ordena antes que cualquier mes
@@ -102,12 +117,29 @@ def presupuesto_del_mes(historial: pd.DataFrame, mes: pd.Period) -> pd.DataFrame
 def _invalidar() -> None:
     leer_movimientos.clear()
     leer_presupuesto.clear()
+    leer_reglas.clear()
 
 
 # ---------- Escritura ----------
 
+def guardar_reglas(nuevas: list[dict]) -> None:
+    """Añade reglas (patron, tipo, clase, categoria); un patrón repetido reemplaza al anterior."""
+    por_patron = {r["patron"].upper(): r for r in leer_reglas()}
+    for r in nuevas:
+        por_patron[r["patron"].strip().upper()] = {
+            "patron": r["patron"].strip().upper(), "tipo": r["tipo"],
+            "clase": r["clase"], "categoria": r["categoria"],
+        }
+    filas = [[r[c] for c in COLS_REGLAS] for r in sorted(por_patron.values(), key=lambda r: r["patron"])]
+    hoja = _hoja(REGLAS)
+    hoja.batch_clear(["A2:D"])
+    if filas:
+        hoja.update(filas, "A2", value_input_option="RAW")
+    _invalidar()
+
+
 def agregar_movimientos(movs: list[dict]) -> None:
-    """movs: dicts con fecha (date), tipo, clase, categoria, descripcion, monto."""
+    """movs: dicts con fecha (date), tipo, clase, categoria, descripcion, monto (y clave, opcional)."""
     filas = [
         [
             uuid.uuid4().hex[:12],
@@ -117,12 +149,32 @@ def agregar_movimientos(movs: list[dict]) -> None:
             m["categoria"],
             m["descripcion"],
             float(m["monto"]),
+            m.get("clave", ""),
         ]
         for m in movs
     ]
     if filas:
         _hoja(MOVIMIENTOS).append_rows(filas, value_input_option="RAW")
         _invalidar()
+
+
+def actualizar_movimientos(cambios: list[dict]) -> int:
+    """Cambia tipo, clase y categoría de movimientos existentes (por `id`).
+
+    No toca fecha, descripción ni monto. Devuelve cuántos se actualizaron.
+    """
+    assert COLS_MOV[2:5] == ["tipo", "clase", "categoria"]  # columnas contiguas C:E
+    hoja = _hoja(MOVIMIENTOS)
+    fila_de = {v: i for i, v in enumerate(hoja.col_values(1), start=1)}
+    datos = []
+    for c in cambios:
+        fila = fila_de.get(str(c["id"]))
+        if fila:
+            datos.append({"range": f"C{fila}:E{fila}", "values": [[c["tipo"], c["clase"], c["categoria"]]]})
+    if datos:
+        hoja.batch_update(datos, value_input_option="RAW")
+    _invalidar()
+    return len(datos)
 
 
 def borrar_movimiento(mov_id: str) -> None:

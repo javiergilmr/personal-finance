@@ -11,6 +11,8 @@ import altair as alt
 import pandas as pd
 import streamlit as st
 
+import clasificador as cl
+import importar_ui
 import sheets
 
 st.set_page_config(page_title="Finanzas personales", page_icon="💰", layout="wide")
@@ -65,13 +67,23 @@ mes_actual = pd.Period(hoy, "M")
 # ---------------------------------------------------------------------------
 # Selector de mes
 # ---------------------------------------------------------------------------
-meses_disponibles = sorted(set(movs["mes"]) | {mes_actual}, reverse=True)
-mes = st.sidebar.selectbox("Mes", meses_disponibles, format_func=nombre_mes)
+# Tras importar se salta al mes importado. Si no, se abre en el último mes cerrado
+# (el anterior al actual) o, si no tiene datos, en el último mes con datos.
+con_datos = sorted(set(movs["mes"]), reverse=True)
+if "ir_a_mes" in st.session_state:
+    st.session_state["mes_sel"] = st.session_state.pop("ir_a_mes")
+elif "mes_sel" not in st.session_state:
+    st.session_state["mes_sel"] = (
+        mes_actual - 1 if (mes_actual - 1) in con_datos else (con_datos[0] if con_datos else mes_actual)
+    )
+meses_disponibles = sorted(set(con_datos) | {mes_actual, st.session_state["mes_sel"]}, reverse=True)
+mes = st.sidebar.selectbox("Mes", meses_disponibles, format_func=nombre_mes, key="mes_sel")
 st.sidebar.caption("Datos guardados en Google Sheets.")
 st.sidebar.caption("🌗 Día / noche: menú ⋮ (arriba a la derecha) → Settings.")
 if st.sidebar.button("🔄 Recargar datos"):
     sheets.leer_movimientos.clear()
     sheets.leer_presupuesto.clear()
+    sheets.leer_reglas.clear()
     st.rerun()
 
 del_mes = movs[movs["mes"] == mes]
@@ -84,8 +96,10 @@ ahorro = ingresos - gastos
 presupuesto = sheets.presupuesto_del_mes(historial_pres, mes)  # vigente en el mes elegido
 total_presupuesto = presupuesto["monto"].sum()
 
-tab_resumen, tab_registrar, tab_movs, tab_pres = st.tabs(
-    ["📊 Resumen", "➕ Registrar", "📋 Movimientos", "🎯 Presupuesto"]
+# Cambiar `default` renueva el elemento: así el botón «Ver resumen» de Importar abre esa pestaña.
+tab_resumen, tab_registrar, tab_importar, tab_movs, tab_pres = st.tabs(
+    ["📊 Resumen", "➕ Registrar", "📥 Importar", "📋 Movimientos", "🎯 Presupuesto"],
+    default="📊 Resumen" if st.session_state.pop("abrir_resumen", False) else None,
 )
 
 # ---------------------------------------------------------------------------
@@ -271,6 +285,17 @@ with tab_registrar:
             st.rerun()
 
 # ---------------------------------------------------------------------------
+# Importar estado de cuenta
+# ---------------------------------------------------------------------------
+with tab_importar:
+    importar_ui.pestana_importar(
+        movs,
+        sorted(set(CATEGORIAS_GASTO) | set(CATEGORIAS_INGRESO) | set(historial_pres["categoria"])),
+        dinero,
+        nombre_mes,
+    )
+
+# ---------------------------------------------------------------------------
 # Movimientos del mes
 # ---------------------------------------------------------------------------
 with tab_movs:
@@ -279,17 +304,68 @@ with tab_movs:
         st.caption("No hay movimientos este mes.")
     else:
         vista = del_mes.sort_values("fecha", ascending=False)
-        st.dataframe(
-            vista[["fecha", "tipo", "clase", "categoria", "descripcion", "monto"]],
+        st.caption(
+            "Puedes corregir **tipo, clase y categoría** directamente en la tabla. "
+            "La fecha, la descripción y el monto no se pueden cambiar."
+        )
+        cols_ed = ["tipo", "clase", "categoria"]
+        cats_ed = sorted(
+            set(CATEGORIAS_GASTO) | set(CATEGORIAS_INGRESO) | set(importar_ui.CATEGORIAS_SUGERIDAS)
+            | set(historial_pres["categoria"]) | set(movs["categoria"].astype(str)) - {""}
+        )
+        with st.expander("➕ Categoría nueva"):
+            nueva_cat = st.text_input("Nombre (aparece en la lista de categorías)", key="mov_cat_nueva")
+        if nueva_cat.strip():
+            cats_ed = sorted(set(cats_ed) | {nueva_cat.strip()})
+        n_ed = st.session_state.get("mov_edit_n", 0)  # subirlo reinicia la tabla tras guardar
+        editado = st.data_editor(
+            vista[["fecha", *cols_ed, "descripcion", "monto"]],
+            key=f"movs_{mes}_{n_ed}",
             hide_index=True,
             width="stretch",
+            disabled=["fecha", "descripcion", "monto"],
             column_config={
                 "fecha": st.column_config.DateColumn("Fecha", format="DD/MM/YYYY"),
-                "tipo": "Tipo", "clase": "Clase", "categoria": "Categoría",
+                "tipo": st.column_config.SelectboxColumn("Tipo", options=cl.TIPOS, required=True),
+                "clase": st.column_config.SelectboxColumn("Clase", options=cl.CLASES, required=True),
+                "categoria": st.column_config.SelectboxColumn("Categoría", options=cats_ed, required=True),
                 "descripcion": "Descripción",
                 "monto": st.column_config.NumberColumn("Monto", format="dollar"),
             },
         )
+        cambios = []
+        for i in editado.index:
+            ahora = editado.loc[i, cols_ed]
+            if (ahora != vista.loc[i, cols_ed]).any():
+                tipo, clase = cl.coherente(ahora["tipo"], ahora["clase"])
+                cambios.append({"id": vista.loc[i, "id"], "tipo": tipo, "clase": clase,
+                                "categoria": str(ahora["categoria"] or "").strip(),
+                                "descripcion": vista.loc[i, "descripcion"], "clave": vista.loc[i, "clave"],
+                                "monto": vista.loc[i, "monto"]})
+        if cambios:
+            st.info(f"{len(cambios)} movimiento(s) con cambios sin guardar.")
+            if any(c["tipo"] != "Gasto" and c["monto"] < 0 for c in cambios):
+                st.warning("Un reembolso (monto negativo) cambiado a Ingreso o Transferencia seguirá siendo negativo.")
+            recordar = st.checkbox(
+                "Recordar para los próximos estados de cuenta",
+                help="Actualiza la regla aprendida de ese comercio (solo para movimientos importados), "
+                     "así el próximo estado ya viene bien clasificado.",
+            )
+            if any(not c["categoria"] for c in cambios):
+                st.error("Todos los movimientos necesitan categoría.")
+            elif st.button("Guardar cambios", type="primary"):
+                sheets.actualizar_movimientos(cambios)
+                if recordar:
+                    reglas_nuevas = [
+                        {"patron": cl.normalizar(c["descripcion"]), "tipo": c["tipo"],
+                         "clase": c["clase"], "categoria": c["categoria"]}
+                        for c in cambios if c["clave"] and len(cl.normalizar(c["descripcion"])) >= 3
+                    ]
+                    if reglas_nuevas:
+                        sheets.guardar_reglas(reglas_nuevas)
+                st.session_state["mov_edit_n"] = n_ed + 1
+                st.toast(f"{len(cambios)} movimiento(s) actualizado(s) ✅")
+                st.rerun()
         with st.expander("🗑️ Borrar un movimiento"):
             opciones = {
                 r.id: f"{r.fecha:%d/%m} · {r.tipo} · {r.categoria} · {dinero(r.monto)}"
