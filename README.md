@@ -59,7 +59,7 @@ flowchart LR
 ```
 
 - **Interface:** [Streamlit](https://streamlit.io) in Python, with charts built in [Altair](https://altair-viz.github.io).
-- **Data:** a Google Sheet with three tabs (`Movimientos`, `Presupuesto` and `Reglas`), which the app creates automatically the first time.
+- **Data:** a Google Sheet with three tabs (`Transactions`, `Budget` and `Rules`), which the app creates automatically the first time. A sheet from an earlier Spanish version (`Movimientos`, `Presupuesto`, `Reglas`) is migrated automatically on first open; the original tabs are kept as `backup_<name>_<date>`.
 - **Access:** a Google *service account* with editor permission **only on that sheet**. The app has no access to the rest of your Drive.
 
 ## Getting started
@@ -113,7 +113,7 @@ streamlit run app.py
 
 The app opens at <http://localhost:8501>.
 
-**On Windows, as an app:** run `powershell -ExecutionPolicy Bypass -File .\crear-acceso-directo.ps1` once. It creates the "Finanzas Personales" shortcut on the Desktop and in the Start menu: it opens the app in its own window (Edge or Chrome) and shuts the server down when you close it. Its log is kept in `%LOCALAPPDATA%\FinanzasPersonales\servidor.log`.
+**On Windows, as an app:** run `powershell -ExecutionPolicy Bypass -File .\create-shortcut.ps1` once. It creates the "Personal Finance" shortcut on the Desktop and in the Start menu: it opens the app in its own window (Edge or Chrome) and shuts the server down when you close it. Its log is kept in `%LOCALAPPDATA%\PersonalFinance\server.log`.
 
 **AI suggestions (optional):** add `anthropic_api_key` (and, if you want, `anthropic_model`) to `secrets.toml`, or set the `ANTHROPIC_API_KEY` environment variable.
 
@@ -132,14 +132,14 @@ Every `git push` to `main` updates the deployed app automatically.
 ```
 ├── app.py                         # Interface: summary, entry, movements and budget
 ├── sheets.py                      # Reading and writing Google Sheets
-├── importar_ui.py                 # Import tab: review and save
+├── import_ui.py                    # Import tab: review and save
 ├── parser_bg.py                   # Banco General PDF reader (with balance validation)
-├── clasificador.py                # Learned rules + built-in rules
+├── classifier.py                   # Learned rules + built-in rules
 ├── llm.py                         # Category suggestions with Claude (optional) and data masking
 ├── tests/                         # python -m unittest discover tests
-├── iniciar.bat                    # Desktop launcher (Windows)
-├── iniciar-oculto.vbs             # Same, without a console window
-├── crear-acceso-directo.ps1       # Creates the shortcut and uses assets/icono.ico
+├── launch.bat                     # Desktop launcher (Windows)
+├── launch-hidden.vbs              # Same, without a console window
+├── create-shortcut.ps1            # Creates the shortcut and uses assets/icon.ico
 ├── assets/ · docs/                # Icon and README screenshots
 ├── requirements.txt
 └── .streamlit/
@@ -151,9 +151,9 @@ Every `git push` to `main` updates the deployed app automatically.
 
 | Tab | Columns |
 |---|---|
-| `Movimientos` | `id`, `fecha` (YYYY-MM-DD), `tipo` (Ingreso / Gasto / Ahorro utilizado / Transferencia; "Ahorro utilizado" is money coming in from your other accounts and does not count as income), `clase` (Fijo / Variable), `categoria`, `descripcion`, `monto`, `clave` (identifies what was imported from a PDF) |
-| `Reglas` | `patron` (text the description must contain), `tipo`, `clase`, `categoria` |
-| `Presupuesto` | `categoria`, `monto` (monthly), `desde` (YYYY-MM; empty = always) |
+| `Transactions` | `id`, `date` (YYYY-MM-DD), `type` (Expense / Income / Used savings / Transfer; "Used savings" is money coming in from your other accounts and does not count as income), `cost_class` (Fixed / Variable), `category`, `description`, `amount`, `key` (identifies what was imported from a PDF) |
+| `Rules` | `pattern` (text the description must contain), `type`, `cost_class`, `category` |
+| `Budget` | `category`, `amount` (monthly), `since` (YYYY-MM; empty = always) |
 
 The budget keeps its history: each row says from which month an amount applies, so changing it never alters earlier months.
 

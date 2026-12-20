@@ -1,234 +1,284 @@
-"""Capa de datos: Google Sheets como base de datos.
+"""Data layer: Google Sheets as the database.
 
-La hoja de cálculo tiene tres pestañas (se crean solas si no existen):
-  - Movimientos: id | fecha | tipo | clase | categoria | descripcion | monto | clave
-  - Reglas: patron | tipo | clase | categoria  (aprendidas al importar estados de cuenta)
-  - Presupuesto: categoria | monto | desde
-    Cada fila dice "a partir del mes `desde` (AAAA-MM), esta categoría tiene este
-    presupuesto". `desde` vacío = desde siempre. El presupuesto de un mes es, para
-    cada categoría, la fila más reciente con desde <= ese mes. Monto 0 = sin presupuesto.
+The spreadsheet has three tabs (created automatically if missing):
+  - Transactions: id | date | type | cost_class | category | description | amount | key
+  - Rules: pattern | type | cost_class | category  (learned when importing bank statements)
+  - Budget: category | amount | since
+    Each row says "from month `since` (YYYY-MM) on, this category has this budget".
+    An empty `since` = always. The budget of a month is, for each category, the most recent row
+    with since <= that month. Amount 0 = no budget.
+
+Sheets created by older versions (Spanish tab names, headers and values) are migrated
+automatically the first time the app opens them; every migrated tab is copied first.
 """
 
 from __future__ import annotations
 
 import uuid
-from datetime import date
+from datetime import date, datetime
 
 import gspread
 import pandas as pd
 import streamlit as st
 
-MOVIMIENTOS = "Movimientos"
-PRESUPUESTO = "Presupuesto"
-REGLAS = "Reglas"
-# "clave" y "desde" se añadieron después: van al final.
-# "clave" identifica movimientos importados de un estado de cuenta (evita duplicados).
-COLS_MOV = ["id", "fecha", "tipo", "clase", "categoria", "descripcion", "monto", "clave"]
-COLS_PRES = ["categoria", "monto", "desde"]
-COLS_REGLAS = ["patron", "tipo", "clase", "categoria"]
+TRANSACTIONS = "Transactions"
+BUDGET = "Budget"
+RULES = "Rules"
+# "key" and "since" were added later: they go last.
+# "key" identifies transactions imported from a bank statement (avoids duplicates).
+TXN_COLS = ["id", "date", "type", "cost_class", "category", "description", "amount", "key"]
+BUDGET_COLS = ["category", "amount", "since"]
+RULE_COLS = ["pattern", "type", "cost_class", "category"]
+
+ACCOUNT_FIELDS = ["project_id", "private_key_id", "private_key", "client_email", "client_id"]
+
+# ---------- Migration from the Spanish schema ----------
+
+LEGACY_TABS = {"Movimientos": TRANSACTIONS, "Presupuesto": BUDGET, "Reglas": RULES}
+LEGACY_VALUES = {
+    "Ingreso": "Income", "Gasto": "Expense", "Ahorro utilizado": "Used savings",
+    "Transferencia": "Transfer", "Fijo": "Fixed",
+}
+# Columns (0-based) whose values are type/class codes, per new tab name.
+VALUE_COLUMNS = {TRANSACTIONS: (2, 3), RULES: (1, 2)}
+HEADERS = {TRANSACTIONS: TXN_COLS, BUDGET: BUDGET_COLS, RULES: RULE_COLS}
 
 
-CAMPOS_CUENTA = ["project_id", "private_key_id", "private_key", "client_email", "client_id"]
+def _col_letter(index: int) -> str:
+    return chr(ord("A") + index)
 
 
-def campos_faltantes() -> list[str]:
-    """Campos de secrets.toml vacíos o con el valor de ejemplo."""
+def migrate_legacy_schema(workbook) -> list[str]:
+    """Rename Spanish tabs/headers/values to English. Returns the names of the tabs migrated.
+
+    For each old tab: (1) copy it as ``backup_<name>_<date>``, (2) rewrite the header and the
+    type/class values, (3) rename it. The rename comes last, so a failure halfway is retried on
+    the next open without losing anything.
+    """
+    sheets = {w.title: w for w in workbook.worksheets()}
+    migrated = []
+    for old, new in LEGACY_TABS.items():
+        if old not in sheets or new in sheets:
+            continue
+        ws = sheets[old]
+        backup = f"backup_{old}_{datetime.now():%Y%m%d}"
+        while backup in sheets:
+            backup += "_"
+        sheets[backup] = workbook.duplicate_sheet(ws.id, new_sheet_name=backup)
+
+        ws.update([HEADERS[new]], "A1", value_input_option="RAW")
+        for col in VALUE_COLUMNS.get(new, ()):
+            letter = _col_letter(col)
+            values = ws.get(f"{letter}2:{letter}")
+            if values:
+                converted = [[LEGACY_VALUES.get(str(r[0]).strip(), r[0]) if r else ""] for r in values]
+                ws.update(converted, f"{letter}2", value_input_option="RAW")
+        ws.update_title(new)
+        sheets[new] = ws
+        migrated.append(old)
+    return migrated
+
+
+# ---------- Connection ----------
+
+def missing_fields() -> list[str]:
+    """Fields of secrets.toml that are empty or still hold the example value."""
     try:
-        cuenta = st.secrets.get("gcp_service_account", {})
-        hoja = st.secrets.get("spreadsheet_id", "")
-    except Exception:  # no existe .streamlit/secrets.toml
-        return ["spreadsheet_id"] + CAMPOS_CUENTA
-    faltan = [] if hoja and "PEGA_AQUI" not in hoja else ["spreadsheet_id"]
-    for campo in CAMPOS_CUENTA:
-        valor = str(cuenta.get(campo, "")).strip()
-        if not valor or "..." in valor:
-            faltan.append(campo)
-    return faltan
+        account = st.secrets.get("gcp_service_account", {})
+        sheet_id = st.secrets.get("spreadsheet_id", "")
+    except Exception:  # there is no .streamlit/secrets.toml
+        return ["spreadsheet_id"] + ACCOUNT_FIELDS
+    missing = [] if sheet_id and "PASTE_YOUR" not in sheet_id and "PEGA_AQUI" not in sheet_id else ["spreadsheet_id"]
+    for field in ACCOUNT_FIELDS:
+        value = str(account.get(field, "")).strip()
+        if not value or "..." in value:
+            missing.append(field)
+    return missing
 
 
-def credenciales_configuradas() -> bool:
-    return not campos_faltantes()
+def credentials_configured() -> bool:
+    return not missing_fields()
 
 
 @st.cache_resource
-def _libro() -> gspread.Spreadsheet:
-    cliente = gspread.service_account_from_dict(dict(st.secrets["gcp_service_account"]))
-    libro = cliente.open_by_key(st.secrets["spreadsheet_id"])
-    _asegurar_pestana(libro, MOVIMIENTOS, COLS_MOV)
-    _asegurar_pestana(libro, PRESUPUESTO, COLS_PRES)
-    _asegurar_pestana(libro, REGLAS, COLS_REGLAS)
-    return libro
+def _workbook() -> gspread.Spreadsheet:
+    client = gspread.service_account_from_dict(dict(st.secrets["gcp_service_account"]))
+    workbook = client.open_by_key(st.secrets["spreadsheet_id"])
+    migrate_legacy_schema(workbook)
+    _ensure_tab(workbook, TRANSACTIONS, TXN_COLS)
+    _ensure_tab(workbook, BUDGET, BUDGET_COLS)
+    _ensure_tab(workbook, RULES, RULE_COLS)
+    return workbook
 
 
-def _asegurar_pestana(libro: gspread.Spreadsheet, nombre: str, columnas: list[str]) -> None:
+def _ensure_tab(workbook: gspread.Spreadsheet, name: str, columns: list[str]) -> None:
     try:
-        hoja = libro.worksheet(nombre)
+        sheet = workbook.worksheet(name)
     except gspread.WorksheetNotFound:
-        hoja = libro.add_worksheet(title=nombre, rows=1000, cols=len(columnas))
-    if hoja.col_count < len(columnas):  # pestaña creada antes de añadir columnas nuevas
-        hoja.add_cols(len(columnas) - hoja.col_count)
-    if hoja.row_values(1) != columnas:
-        hoja.update([columnas], "A1")
+        sheet = workbook.add_worksheet(title=name, rows=1000, cols=len(columns))
+    if sheet.col_count < len(columns):  # tab created before new columns were added
+        sheet.add_cols(len(columns) - sheet.col_count)
+    if sheet.row_values(1) != columns:
+        sheet.update([columns], "A1")
 
 
-def _hoja(nombre: str) -> gspread.Worksheet:
-    return _libro().worksheet(nombre)
+def _sheet(name: str) -> gspread.Worksheet:
+    return _workbook().worksheet(name)
 
 
-# ---------- Lectura (con caché de 60 s; se limpia al escribir) ----------
+# ---------- Reading (cached for 60 s; cleared when writing) ----------
 
 @st.cache_data(ttl=60)
-def leer_movimientos() -> pd.DataFrame:
-    filas = _hoja(MOVIMIENTOS).get_all_records(expected_headers=COLS_MOV)
-    df = pd.DataFrame(filas, columns=COLS_MOV)
+def read_transactions() -> pd.DataFrame:
+    rows = _sheet(TRANSACTIONS).get_all_records(expected_headers=TXN_COLS)
+    df = pd.DataFrame(rows, columns=TXN_COLS)
     df["id"] = df["id"].astype(str)
-    df["clave"] = df["clave"].astype(str)
-    df["fecha"] = pd.to_datetime(df["fecha"], errors="coerce")
-    df["monto"] = pd.to_numeric(df["monto"], errors="coerce").fillna(0.0)
-    return df.dropna(subset=["fecha"])
+    df["key"] = df["key"].astype(str)
+    df["date"] = pd.to_datetime(df["date"], errors="coerce")
+    df["amount"] = pd.to_numeric(df["amount"], errors="coerce").fillna(0.0)
+    return df.dropna(subset=["date"])
 
 
 @st.cache_data(ttl=60)
-def leer_presupuesto() -> pd.DataFrame:
-    filas = _hoja(PRESUPUESTO).get_all_records(expected_headers=COLS_PRES)
-    df = pd.DataFrame(filas, columns=COLS_PRES)
-    df["categoria"] = df["categoria"].astype(str).str.strip()
-    df["monto"] = pd.to_numeric(df["monto"], errors="coerce").fillna(0.0)
-    df["desde"] = df["desde"].fillna("").astype(str).str.strip()
-    return df[df["categoria"] != ""]
+def read_budget() -> pd.DataFrame:
+    rows = _sheet(BUDGET).get_all_records(expected_headers=BUDGET_COLS)
+    df = pd.DataFrame(rows, columns=BUDGET_COLS)
+    df["category"] = df["category"].astype(str).str.strip()
+    df["amount"] = pd.to_numeric(df["amount"], errors="coerce").fillna(0.0)
+    df["since"] = df["since"].fillna("").astype(str).str.strip()
+    return df[df["category"] != ""]
 
 
 @st.cache_data(ttl=60)
-def leer_reglas() -> list[dict]:
-    """Reglas de clasificación aprendidas: [{patron, tipo, clase, categoria}]."""
-    filas = _hoja(REGLAS).get_all_records(expected_headers=COLS_REGLAS)
-    reglas = [{c: str(f[c]).strip() for c in COLS_REGLAS} for f in filas]
-    return [r for r in reglas if r["patron"] and r["categoria"]]
+def read_rules() -> list[dict]:
+    """Learned classification rules: [{pattern, type, cost_class, category}]."""
+    rows = _sheet(RULES).get_all_records(expected_headers=RULE_COLS)
+    rules = [{c: str(r[c]).strip() for c in RULE_COLS} for r in rows]
+    return [r for r in rules if r["pattern"] and r["category"]]
 
 
-def presupuesto_del_mes(historial: pd.DataFrame, mes: pd.Period) -> pd.DataFrame:
-    """Presupuesto vigente en `mes`: [categoria, monto], solo montos > 0."""
-    clave = str(mes)  # "AAAA-MM"; "" (desde siempre) ordena antes que cualquier mes
-    vigentes = historial[historial["desde"] <= clave].sort_values("desde")
-    ultimo = vigentes.groupby("categoria", as_index=False).last()
-    return ultimo.loc[ultimo["monto"] > 0, ["categoria", "monto"]].reset_index(drop=True)
+def budget_for_month(history: pd.DataFrame, month: pd.Period) -> pd.DataFrame:
+    """Budget in force in `month`: [category, amount], only amounts > 0."""
+    key = str(month)  # "YYYY-MM"; "" (always) sorts before any month
+    in_force = history[history["since"] <= key].sort_values("since")
+    latest = in_force.groupby("category", as_index=False).last()
+    return latest.loc[latest["amount"] > 0, ["category", "amount"]].reset_index(drop=True)
 
 
-def _invalidar() -> None:
-    leer_movimientos.clear()
-    leer_presupuesto.clear()
-    leer_reglas.clear()
+def _invalidate() -> None:
+    read_transactions.clear()
+    read_budget.clear()
+    read_rules.clear()
 
 
-# ---------- Escritura ----------
+# ---------- Writing ----------
 
-def guardar_reglas(nuevas: list[dict]) -> None:
-    """Añade reglas (patron, tipo, clase, categoria); un patrón repetido reemplaza al anterior."""
-    por_patron = {r["patron"].upper(): r for r in leer_reglas()}
-    for r in nuevas:
-        por_patron[r["patron"].strip().upper()] = {
-            "patron": r["patron"].strip().upper(), "tipo": r["tipo"],
-            "clase": r["clase"], "categoria": r["categoria"],
+def save_rules(new_rules: list[dict]) -> None:
+    """Add rules (pattern, type, cost_class, category); a repeated pattern replaces the old one."""
+    by_pattern = {r["pattern"].upper(): r for r in read_rules()}
+    for r in new_rules:
+        by_pattern[r["pattern"].strip().upper()] = {
+            "pattern": r["pattern"].strip().upper(), "type": r["type"],
+            "cost_class": r["cost_class"], "category": r["category"],
         }
-    filas = [[r[c] for c in COLS_REGLAS] for r in sorted(por_patron.values(), key=lambda r: r["patron"])]
-    hoja = _hoja(REGLAS)
-    hoja.batch_clear(["A2:D"])
-    if filas:
-        hoja.update(filas, "A2", value_input_option="RAW")
-    _invalidar()
+    rows = [[r[c] for c in RULE_COLS] for r in sorted(by_pattern.values(), key=lambda r: r["pattern"])]
+    sheet = _sheet(RULES)
+    sheet.batch_clear(["A2:D"])
+    if rows:
+        sheet.update(rows, "A2", value_input_option="RAW")
+    _invalidate()
 
 
-def agregar_movimientos(movs: list[dict]) -> None:
-    """movs: dicts con fecha (date), tipo, clase, categoria, descripcion, monto (y clave, opcional)."""
-    filas = [
+def add_transactions(txns: list[dict]) -> None:
+    """txns: dicts with date, type, cost_class, category, description, amount (and key, optional)."""
+    rows = [
         [
             uuid.uuid4().hex[:12],
-            m["fecha"].isoformat() if isinstance(m["fecha"], date) else str(m["fecha"]),
-            m["tipo"],
-            m["clase"],
-            m["categoria"],
-            m["descripcion"],
-            float(m["monto"]),
-            m.get("clave", ""),
+            t["date"].isoformat() if isinstance(t["date"], date) else str(t["date"]),
+            t["type"],
+            t["cost_class"],
+            t["category"],
+            t["description"],
+            float(t["amount"]),
+            t.get("key", ""),
         ]
-        for m in movs
+        for t in txns
     ]
-    if filas:
-        _hoja(MOVIMIENTOS).append_rows(filas, value_input_option="RAW")
-        _invalidar()
+    if rows:
+        _sheet(TRANSACTIONS).append_rows(rows, value_input_option="RAW")
+        _invalidate()
 
 
-def actualizar_movimientos(cambios: list[dict]) -> int:
-    """Cambia tipo, clase y categoría de movimientos existentes (por `id`).
+def update_transactions(changes: list[dict]) -> int:
+    """Change type, class and category of existing transactions (by `id`).
 
-    No toca fecha, descripción ni monto. Devuelve cuántos se actualizaron.
+    Date, description and amount are never touched. Returns how many were updated.
     """
-    assert COLS_MOV[2:5] == ["tipo", "clase", "categoria"]  # columnas contiguas C:E
-    hoja = _hoja(MOVIMIENTOS)
-    fila_de = {v: i for i, v in enumerate(hoja.col_values(1), start=1)}
-    datos = []
-    for c in cambios:
-        fila = fila_de.get(str(c["id"]))
-        if fila:
-            datos.append({"range": f"C{fila}:E{fila}", "values": [[c["tipo"], c["clase"], c["categoria"]]]})
-    if datos:
-        hoja.batch_update(datos, value_input_option="RAW")
-    _invalidar()
-    return len(datos)
+    assert TXN_COLS[2:5] == ["type", "cost_class", "category"]  # contiguous columns C:E
+    sheet = _sheet(TRANSACTIONS)
+    row_of = {v: i for i, v in enumerate(sheet.col_values(1), start=1)}
+    data = []
+    for c in changes:
+        row = row_of.get(str(c["id"]))
+        if row:
+            data.append({"range": f"C{row}:E{row}", "values": [[c["type"], c["cost_class"], c["category"]]]})
+    if data:
+        sheet.batch_update(data, value_input_option="RAW")
+    _invalidate()
+    return len(data)
 
 
-def borrar_movimiento(mov_id: str) -> None:
-    hoja = _hoja(MOVIMIENTOS)
-    celda = hoja.find(mov_id, in_column=1)
-    if celda is not None:
-        hoja.delete_rows(celda.row)
-    _invalidar()
+def delete_transaction(txn_id: str) -> None:
+    sheet = _sheet(TRANSACTIONS)
+    cell = sheet.find(txn_id, in_column=1)
+    if cell is not None:
+        sheet.delete_rows(cell.row)
+    _invalidate()
 
 
-def guardar_presupuesto(mes: pd.Period, editado: pd.DataFrame, solo_este_mes: bool = False) -> int:
-    """Guarda el presupuesto editado para `mes` (aplica desde ese mes en adelante).
+def save_budget(month: pd.Period, edited: pd.DataFrame, only_this_month: bool = False) -> int:
+    """Save the edited budget for `month` (applies from that month on).
 
-    Con `solo_este_mes`, el cambio rige únicamente en `mes`: se añade además una fila en el mes
-    siguiente que restituye lo que ya valía allí (salvo que ese mes ya tenga su propio valor).
+    With `only_this_month`, the change holds for `month` only: a row is also added for the next
+    month that restores what it already had there (unless that month has its own value).
 
-    Solo registra las categorías que cambian respecto al presupuesto vigente;
-    las quitadas se guardan con monto 0. Los meses anteriores no se tocan.
-    Devuelve cuántas categorías cambiaron.
+    Only the categories that differ from the budget in force are recorded; removed ones are saved
+    with amount 0. Previous months are never touched. Returns how many categories changed.
     """
-    leer_presupuesto.clear()
-    historial = leer_presupuesto()
-    vigente = presupuesto_del_mes(historial, mes)
-    actual = dict(zip(vigente["categoria"], vigente["monto"]))
+    read_budget.clear()
+    history = read_budget()
+    in_force = budget_for_month(history, month)
+    current = dict(zip(in_force["category"], in_force["amount"]))
 
-    editado = editado.dropna(subset=["categoria"]).copy()
-    editado["categoria"] = editado["categoria"].astype(str).str.strip()
-    editado = editado[editado["categoria"] != ""]
-    nuevo = {c: float(m or 0) for c, m in zip(editado["categoria"], pd.to_numeric(editado["monto"], errors="coerce").fillna(0))}
+    edited = edited.dropna(subset=["category"]).copy()
+    edited["category"] = edited["category"].astype(str).str.strip()
+    edited = edited[edited["category"] != ""]
+    new = {c: float(a or 0) for c, a in zip(edited["category"], pd.to_numeric(edited["amount"], errors="coerce").fillna(0))}
 
-    cambios = {c: m for c, m in nuevo.items() if round(actual.get(c, 0.0), 2) != round(m, 2)}
-    cambios |= {c: 0.0 for c in actual if c not in nuevo}
-    if not cambios:
+    changes = {c: a for c, a in new.items() if round(current.get(c, 0.0), 2) != round(a, 2)}
+    changes |= {c: 0.0 for c in current if c not in new}
+    if not changes:
         return 0
 
-    clave = str(mes)
-    # Si ya había un cambio para esa categoría en este mismo mes, se reemplaza.
-    resto = historial[~((historial["desde"] == clave) & historial["categoria"].isin(cambios))]
-    filas = [[c, float(m), d] for c, m, d in zip(resto["categoria"], resto["monto"], resto["desde"])]
-    filas += [[c, m, clave] for c, m in cambios.items()]
-    if solo_este_mes:
-        siguiente = str(mes + 1)
-        sig = presupuesto_del_mes(historial, mes + 1)  # lo que valdría el mes siguiente sin este cambio
-        sig = dict(zip(sig["categoria"], sig["monto"]))
-        ya_definidas = set(historial.loc[historial["desde"] == siguiente, "categoria"])
-        filas += [
-            [c, float(sig.get(c, 0.0)), siguiente]
-            for c, m in cambios.items()
-            if c not in ya_definidas and round(sig.get(c, 0.0), 2) != round(m, 2)
+    key = str(month)
+    # If that category already had a change in this same month, it is replaced.
+    rest = history[~((history["since"] == key) & history["category"].isin(changes))]
+    rows = [[c, float(a), s] for c, a, s in zip(rest["category"], rest["amount"], rest["since"])]
+    rows += [[c, a, key] for c, a in changes.items()]
+    if only_this_month:
+        following = str(month + 1)
+        nxt = budget_for_month(history, month + 1)  # what next month would hold without this change
+        nxt = dict(zip(nxt["category"], nxt["amount"]))
+        already_defined = set(history.loc[history["since"] == following, "category"])
+        rows += [
+            [c, float(nxt.get(c, 0.0)), following]
+            for c, a in changes.items()
+            if c not in already_defined and round(nxt.get(c, 0.0), 2) != round(a, 2)
         ]
-    filas.sort(key=lambda f: (f[2], f[0]))
+    rows.sort(key=lambda r: (r[2], r[0]))
 
-    hoja = _hoja(PRESUPUESTO)
-    hoja.batch_clear(["A2:C"])
-    hoja.update(filas, "A2", value_input_option="RAW")
-    _invalidar()
-    return len(cambios)
+    sheet = _sheet(BUDGET)
+    sheet.batch_clear(["A2:C"])
+    sheet.update(rows, "A2", value_input_option="RAW")
+    _invalidate()
+    return len(changes)
