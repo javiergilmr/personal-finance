@@ -1,73 +1,75 @@
-# 💰 Finanzas Personales
+# 💰 Personal Finance
 
-**Una app web sencilla para controlar tu presupuesto, tus gastos y tu ahorro mes a mes, usando una hoja de Google Sheets como base de datos.**
+**A simple web app to track your budget, your spending and your savings month by month, using a Google Sheet as the database.**
 
 ![Python](https://img.shields.io/badge/Python-3.13-3776AB?logo=python&logoColor=white)
 ![Streamlit](https://img.shields.io/badge/Streamlit-1.68+-FF4B4B?logo=streamlit&logoColor=white)
-![Google Sheets](https://img.shields.io/badge/Datos-Google%20Sheets-34A853?logo=googlesheets&logoColor=white)
-![License: MIT](https://img.shields.io/badge/Licencia-MIT-yellow.svg)
+![Google Sheets](https://img.shields.io/badge/Data-Google%20Sheets-34A853?logo=googlesheets&logoColor=white)
+![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshot-dark.png">
-  <img alt="Resumen mensual: métricas de ingresos, ahorros utilizados, gastos y ahorro, gráfica de gastos y ahorro por mes y gasto por categoría frente al presupuesto" src="docs/screenshot-light.png">
+  <img alt="Monthly summary: income, savings used, spending and savings metrics, a chart of spending and savings per month, and spending per category against the budget" src="docs/screenshot-light.png">
 </picture>
 
-<sub>Captura con datos de ejemplo. Se muestra en modo claro u oscuro según el tema de tu GitHub.</sub>
+<sub>Screenshot with sample data. It shows in light or dark mode depending on your GitHub theme.</sub>
+
+> **Note:** the app interface and the Google Sheet are currently in Spanish. An English / Spanish language switch is being added.
 
 ---
 
-## ¿Para qué sirve?
+## What is it for?
 
-Muchas personas llevan sus finanzas en una hoja de cálculo que con el tiempo se vuelve difícil de mantener: fórmulas que se rompen, pestañas duplicadas y gráficas que hay que rehacer cada mes.
+Many people keep their finances in a spreadsheet that gets harder to maintain over time: broken formulas, duplicated tabs and charts you have to rebuild every month.
 
-**Finanzas Personales** pone una interfaz clara encima de esa hoja. Tú registras ingresos y gastos desde un formulario, y la app calcula el resto:
+**Personal Finance** puts a clear interface on top of that sheet. You record income and expenses from a form (or import your bank statement), and the app works out the rest:
 
-- **¿Cuánto entró y cuánto salió este mes?**
-- **¿Qué parte son gastos fijos (renta, servicios) y qué parte variables (comida, ocio)?**
-- **¿Voy dentro del presupuesto en cada categoría?**
-- **¿Cuánto estoy ahorrando y cómo evoluciona mes a mes?**
+- **How much came in and how much went out this month?**
+- **How much of it is fixed spending (rent, utilities) and how much is variable (food, leisure)?**
+- **Am I within budget in each category?**
+- **How much am I saving, and how is it evolving month by month?**
 
-Los datos siguen siendo **tuyos y legibles**: viven en una hoja de Google Sheets en tu propio Drive. Puedes abrirla, editarla a mano o exportarla a Excel cuando quieras, sin quedar atado a la app.
+Your data stays **yours and readable**: it lives in a Google Sheet in your own Drive. You can open it, edit it by hand or export it to Excel whenever you want, without being tied to the app.
 
-## Funcionalidades
+## Features
 
 | | |
 |---|---|
-| 📊 **Resumen mensual** | Ingresos, ahorros utilizados, gastos totales, fijos y variables, ahorro y porcentaje de ahorro del mes, más la fecha hasta la que llegan los datos del banco. Se abre en el último mes cerrado. |
-| 💳 **Ahorros utilizados** | El dinero que pasas de tus otras cuentas a la principal para cubrir compras grandes se muestra aparte: no cuenta como ingreso ni altera el ahorro del mes. Las salidas hacia tus otras cuentas se guardan como «Envío a otra cuenta». |
-| 📈 **Gráficas** | Gastos y ahorro de los últimos 12 meses, y gasto por categoría comparado con el presupuesto. |
-| ➕ **Registro rápido** | Formulario para añadir ingresos y gastos, con categorías propias. |
-| 🔁 **Gastos fijos recurrentes** | Copia en un clic los gastos fijos del mes anterior al mes actual. |
-| 🎯 **Presupuesto por mes** | Monto mensual por categoría con historial. Al guardar eliges entre «desde este mes en adelante» y «solo para este mes» (un extra puntual: el mes siguiente vuelve a su valor). Los meses anteriores no se alteran. Alerta cuando se excede. |
-| 📥 **Importar estado de cuenta** | Sube el PDF de Banco General: valida que los saldos cuadren, omite lo ya importado, aprende tus categorías como reglas y te deja revisar con ✅ antes de guardar. Las transferencias entre tus cuentas no cuentan como ingreso ni gasto. Por ahora solo lee estados de **Banco General (Panamá)**. |
-| ✨ **Sugerencias con IA** *(opcional)* | Con una API key de Anthropic, Claude propone la categoría de los comercios nuevos. Solo recibe descripciones enmascaradas, y lo que apruebes queda como regla para la próxima vez. Sin key, todo funciona igual con reglas y a mano. |
-| 📋 **Movimientos** | Lista por mes donde puedes corregir tipo, clase y categoría (el monto, la fecha y la descripción no se tocan), recordar la corrección como regla para próximos estados, y borrar. |
-| 🖥️ **Como app de escritorio** *(Windows)* | Un acceso directo abre la app en su propia ventana, con el servidor oculto, y lo apaga al cerrarla. |
-| 🌗 **Modo día / noche** | Sigue el tema del sistema o se cambia manualmente. |
+| 📊 **Monthly summary** | Income, savings used, total / fixed / variable spending, savings and savings rate for the month, plus the date up to which the bank data goes. Opens on the last closed month. |
+| 💳 **Savings used** | Money you move from your other accounts into the main one to cover big purchases is shown separately: it does not count as income and does not change the month's savings. Transfers out to your other accounts are stored as "Envío a otra cuenta" (transfer to another account). |
+| 📈 **Charts** | Spending and savings for the last 12 months, and spending per category compared with the budget. |
+| ➕ **Quick entry** | A form to add income and expenses, with your own categories. |
+| 🔁 **Recurring fixed expenses** | Copy last month's fixed expenses into the current month in one click. |
+| 🎯 **Budget per month** | A monthly amount per category with history. When saving you choose between "from this month onwards" and "only for this month" (a one-off extra: next month goes back to its value). Previous months are never altered. Warns when exceeded. |
+| 📥 **Bank statement import** | Upload a Banco General (Panama) PDF: it checks that the balances add up, skips what was already imported, learns your categories as rules and lets you review with ✅ before saving. Transfers between your own accounts count as neither income nor expense. For now it only reads **Banco General (Panama)** statements. |
+| ✨ **AI suggestions** *(optional)* | With an Anthropic API key, Claude proposes the category for new merchants. It only receives masked descriptions, and what you approve becomes a rule for next time. Without a key everything works the same with rules and by hand. |
+| 📋 **Movements** | A list per month where you can fix type, class and category (amount, date and description stay untouched), remember the fix as a rule for future statements, and delete. |
+| 🖥️ **As a desktop app** *(Windows)* | A shortcut opens the app in its own window, with the server hidden, and shuts it down when you close it. |
+| 🌗 **Light / dark mode** | Follows the system theme or can be switched manually. |
 
-## Cómo funciona
+## How it works
 
 ```mermaid
 flowchart LR
-    U([Usuario]) -->|navegador| A[App Streamlit<br/>app.py]
-    A -->|lee / escribe<br/>sheets.py + gspread| G[(Google Sheets<br/>en tu Drive)]
-    S[[Cuenta de servicio<br/>de Google]] -. autoriza .-> A
-    P[/PDF del banco/] -->|parser_bg.py<br/>en tu equipo| A
-    A -. "opcional: solo texto<br/>enmascarado (llm.py)" .-> L[Claude API]
+    U([User]) -->|browser| A[Streamlit app<br/>app.py]
+    A -->|reads / writes<br/>sheets.py + gspread| G[(Google Sheets<br/>in your Drive)]
+    S[[Google<br/>service account]] -. authorizes .-> A
+    P[/Bank PDF/] -->|parser_bg.py<br/>on your machine| A
+    A -. "optional: masked text only<br/>(llm.py)" .-> L[Claude API]
 ```
 
-- **Interfaz:** [Streamlit](https://streamlit.io) en Python, con gráficas hechas en [Altair](https://altair-viz.github.io).
-- **Datos:** una hoja de Google Sheets con tres pestañas (`Movimientos`, `Presupuesto` y `Reglas`), que la app crea automáticamente la primera vez.
-- **Acceso:** una *cuenta de servicio* de Google con permiso de editor **solo sobre esa hoja**. La app no tiene acceso al resto de tu Drive.
+- **Interface:** [Streamlit](https://streamlit.io) in Python, with charts built in [Altair](https://altair-viz.github.io).
+- **Data:** a Google Sheet with three tabs (`Movimientos`, `Presupuesto` and `Reglas`), which the app creates automatically the first time.
+- **Access:** a Google *service account* with editor permission **only on that sheet**. The app has no access to the rest of your Drive.
 
-## Puesta en marcha
+## Getting started
 
-### Requisitos
+### Requirements
 
-- Python 3.10 o superior (probado con 3.13)
-- Una cuenta de Google
+- Python 3.10 or higher (tested with 3.13)
+- A Google account
 
-### 1. Clonar e instalar
+### 1. Clone and install
 
 ```bash
 git clone https://github.com/javiergilmr/personal-finance.git
@@ -82,89 +84,93 @@ source .venv/bin/activate
 pip install -r requirements.txt
 ```
 
-### 2. Preparar Google (una sola vez)
+### 2. Set up Google (one time)
 
-1. En [Google Cloud Console](https://console.cloud.google.com/), crea un proyecto.
-2. En **APIs & Services → Library**, activa **Google Sheets API** y **Google Drive API**.
-3. En **IAM & Admin → Service Accounts**, crea una cuenta de servicio sin roles.
-4. Dentro de la cuenta, ve a **Keys → Add key → Create new key → JSON**. Se descarga un archivo `.json`.
-5. Crea una hoja de cálculo vacía en Google Drive, pulsa **Share** y añade como **Editor** el `client_email` que aparece en el JSON.
+1. In the [Google Cloud Console](https://console.cloud.google.com/), create a project.
+2. Under **APIs & Services → Library**, enable the **Google Sheets API** and the **Google Drive API**.
+3. Under **IAM & Admin → Service Accounts**, create a service account with no roles.
+4. Inside the account, go to **Keys → Add key → Create new key → JSON**. A `.json` file is downloaded.
+5. Create an empty spreadsheet in Google Drive, click **Share** and add the `client_email` from the JSON as **Editor**.
 
-### 3. Configurar las credenciales
+### 3. Configure the credentials
 
-Copia la plantilla de configuración:
+Copy the configuration template:
 
 ```bash
 cp .streamlit/secrets.toml.example .streamlit/secrets.toml
 ```
 
-Después rellena `.streamlit/secrets.toml`:
+Then fill in `.streamlit/secrets.toml`:
 
-- `spreadsheet_id`: el ID que aparece en la URL de tu hoja, entre `/d/` y `/edit`.
-- `[gcp_service_account]`: los valores del archivo JSON.
+- `spreadsheet_id`: the ID in your sheet's URL, between `/d/` and `/edit`.
+- `[gcp_service_account]`: the values from the JSON file.
 
-### 4. Ejecutar
+### 4. Run
 
 ```bash
 streamlit run app.py
 ```
 
-La app se abre en <http://localhost:8501>.
+The app opens at <http://localhost:8501>.
 
-**En Windows, como app:** ejecuta una vez `powershell -ExecutionPolicy Bypass -File .\crear-acceso-directo.ps1`. Crea el acceso directo «Finanzas Personales» en el Escritorio y el menú Inicio: abre la app en su propia ventana (Edge o Chrome) y, al cerrarla, apaga el servidor. Su registro queda en `%LOCALAPPDATA%\FinanzasPersonales\servidor.log`.
+**On Windows, as an app:** run `powershell -ExecutionPolicy Bypass -File .\crear-acceso-directo.ps1` once. It creates the "Finanzas Personales" shortcut on the Desktop and in the Start menu: it opens the app in its own window (Edge or Chrome) and shuts the server down when you close it. Its log is kept in `%LOCALAPPDATA%\FinanzasPersonales\servidor.log`.
 
-**Sugerencias con IA (opcional):** añade `anthropic_api_key` (y, si quieres, `anthropic_model`) a `secrets.toml`, o define la variable de entorno `ANTHROPIC_API_KEY`.
+**AI suggestions (optional):** add `anthropic_api_key` (and, if you want, `anthropic_model`) to `secrets.toml`, or set the `ANTHROPIC_API_KEY` environment variable.
 
-## Publicar en internet (opcional)
+## Deploy online (optional)
 
-La app se puede desplegar gratis en [Streamlit Community Cloud](https://share.streamlit.io):
+The app can be deployed for free on [Streamlit Community Cloud](https://share.streamlit.io):
 
-1. Crea una app desde este repositorio, con `app.py` como archivo principal.
-2. En **Advanced settings → Secrets**, pega el contenido de tu `secrets.toml`.
-3. En **Settings → Sharing**, limita el acceso a tu correo. La app muestra datos financieros personales: **no la dejes pública**.
+1. Create an app from this repository, with `app.py` as the main file.
+2. Under **Advanced settings → Secrets**, paste the contents of your `secrets.toml`.
+3. Under **Settings → Sharing**, restrict access to your email. The app shows personal financial data: **do not leave it public**.
 
-Cada `git push` a `main` actualiza la app publicada automáticamente.
+Every `git push` to `main` updates the deployed app automatically.
 
-## Estructura del proyecto
+## Project structure
 
 ```
-├── app.py                         # Interfaz: resumen, registro, movimientos y presupuesto
-├── sheets.py                      # Lectura y escritura en Google Sheets
-├── importar_ui.py                 # Pestaña Importar: revisión y guardado
-├── parser_bg.py                   # Lector de PDF de Banco General (con validación de saldos)
-├── clasificador.py                # Reglas aprendidas + reglas integradas
-├── llm.py                         # Sugerencias de categoría con Claude (opcional) y enmascarado de datos
+├── app.py                         # Interface: summary, entry, movements and budget
+├── sheets.py                      # Reading and writing Google Sheets
+├── importar_ui.py                 # Import tab: review and save
+├── parser_bg.py                   # Banco General PDF reader (with balance validation)
+├── clasificador.py                # Learned rules + built-in rules
+├── llm.py                         # Category suggestions with Claude (optional) and data masking
 ├── tests/                         # python -m unittest discover tests
-├── iniciar.bat                    # Lanzador de escritorio (Windows)
-├── iniciar-oculto.vbs             # Igual, sin ventana de consola
-├── crear-acceso-directo.ps1       # Crea el acceso directo y usa assets/icono.ico
-├── assets/ · docs/                # Icono y capturas del README
+├── iniciar.bat                    # Desktop launcher (Windows)
+├── iniciar-oculto.vbs             # Same, without a console window
+├── crear-acceso-directo.ps1       # Creates the shortcut and uses assets/icono.ico
+├── assets/ · docs/                # Icon and README screenshots
 ├── requirements.txt
 └── .streamlit/
-    ├── config.toml                # Temas claro y oscuro
-    └── secrets.toml.example       # Plantilla de credenciales
+    ├── config.toml                # Light and dark themes
+    └── secrets.toml.example       # Credentials template
 ```
 
-### Formato de la hoja
+### Sheet format
 
-| Pestaña | Columnas |
+| Tab | Columns |
 |---|---|
-| `Movimientos` | `id`, `fecha` (AAAA-MM-DD), `tipo` (Ingreso / Gasto / Ahorro utilizado / Transferencia; «Ahorro utilizado» es dinero que entra desde tus otras cuentas y no cuenta como ingreso), `clase` (Fijo / Variable), `categoria`, `descripcion`, `monto`, `clave` (identifica lo importado de un PDF) |
-| `Reglas` | `patron` (texto que debe contener la descripción), `tipo`, `clase`, `categoria` |
-| `Presupuesto` | `categoria`, `monto` (mensual), `desde` (AAAA-MM; vacío = desde siempre) |
+| `Movimientos` | `id`, `fecha` (YYYY-MM-DD), `tipo` (Ingreso / Gasto / Ahorro utilizado / Transferencia; "Ahorro utilizado" is money coming in from your other accounts and does not count as income), `clase` (Fijo / Variable), `categoria`, `descripcion`, `monto`, `clave` (identifies what was imported from a PDF) |
+| `Reglas` | `patron` (text the description must contain), `tipo`, `clase`, `categoria` |
+| `Presupuesto` | `categoria`, `monto` (monthly), `desde` (YYYY-MM; empty = always) |
 
-El presupuesto guarda su historial: cada fila indica desde qué mes aplica un monto, así que cambiarlo no altera los meses anteriores.
+The budget keeps its history: each row says from which month an amount applies, so changing it never alters earlier months.
 
-Puedes editar la hoja directamente. Para ver los cambios en la app, pulsa **🔄 Recargar datos**.
+You can edit the sheet directly. To see the changes in the app, press **🔄 Recargar datos** (reload data).
 
-## Seguridad y privacidad
+## Security and privacy
 
-- `.streamlit/secrets.toml` y los archivos `.json` están en `.gitignore`, así que **nunca se suben al repositorio**.
-- La cuenta de servicio solo puede acceder a las hojas que compartas explícitamente con ella.
-- No hay servidores ni bases de datos de terceros: tus datos están únicamente en tu Google Drive.
-- Los PDF se leen en tu equipo y no se guardan: solo se guardan los movimientos que apruebas.
-- **Excepción, solo si activas las sugerencias con IA:** se envían a Anthropic las descripciones de los comercios *nuevos*, **enmascaradas**: sin números de cuenta ni tarjeta, sin tu nombre y sin nombres de terceros (`[PERSONA]`). Antes de enviar, la app te muestra exactamente qué saldrá. Los montos individuales, las fechas y tu historial no se envían. Sin `anthropic_api_key` no sale nada de tu Drive.
+- `.streamlit/secrets.toml` and `.json` files are in `.gitignore`, so they are **never committed to the repository**.
+- The service account can only access the sheets you explicitly share with it.
+- There are no third-party servers or databases: your data lives only in your Google Drive.
+- PDFs are read on your machine and are not stored: only the movements you approve are saved.
+- **Exception, only if you turn on AI suggestions:** the descriptions of *new* merchants are sent to Anthropic, **masked**: no account or card numbers, no name of yours and no third-party names (`[PERSONA]`). Before sending, the app shows you exactly what will leave. Individual amounts, dates and your history are not sent. Without `anthropic_api_key` nothing leaves your Drive.
 
-## Licencia
+## Contributing
 
-Este proyecto se distribuye bajo la licencia [MIT](LICENSE). Puedes usarlo, modificarlo y compartirlo libremente.
+Contributions are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md). **Never share real financial data** in issues or pull requests.
+
+## License
+
+This project is distributed under the [MIT](LICENSE) license. You can use, modify and share it freely.

@@ -1,0 +1,39 @@
+name: 🏦 Support for another bank
+description: Ask for bank statements from another bank to be importable
+labels: ["enhancement", "bank"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Today only **Banco General (Panama)** statements are read. **Do not attach your real statement.** If you can, share a sample PDF with made-up data, or describe its format (columns, date order, how the balance is shown).
+  - type: input
+    id: bank
+    attributes:
+      label: Bank and country
+    validations:
+      required: true
+  - type: dropdown
+    id: product
+    attributes:
+      label: Statement type
+      options:
+        - Savings account
+        - Checking account
+        - Credit card
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: format
+    attributes:
+      label: PDF format
+      description: Columns, date and amount formats, whether it shows a balance per line, etc. No real data.
+    validations:
+      required: true
+  - type: checkboxes
+    id: help
+    attributes:
+      label: Collaboration
+      options:
+        - label: I can provide a sample PDF with made-up data
+        - label: I would like to try writing the reader myself
