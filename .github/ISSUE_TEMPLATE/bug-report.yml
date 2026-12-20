@@ -1,0 +1,52 @@
+name: 🐛 Report a bug
+description: Something is not working as it should
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Do not paste real data**: no account or card numbers, names, real amounts, `secrets.toml` or bank statements. Use made-up data.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: What you did, what you expected and what actually happened.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Go to the tab…
+        2. Click on…
+        3. See…
+    validations:
+      required: true
+  - type: dropdown
+    id: where
+    attributes:
+      label: Where does it happen?
+      options:
+        - Summary
+        - Add entry
+        - Import (PDF)
+        - Movements
+        - Budget
+        - AI suggestions
+        - Installation / desktop shortcut
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      description: Operating system, Python and Streamlit versions.
+      placeholder: Windows 11, Python 3.13, Streamlit 1.68
+  - type: textarea
+    id: log
+    attributes:
+      label: Error message or log (optional)
+      description: Check that it contains no personal data before pasting it.
+      render: text

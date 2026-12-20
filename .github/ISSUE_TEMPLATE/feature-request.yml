@@ -1,0 +1,31 @@
+name: ✨ Suggest an improvement
+description: An idea or a new feature
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Ideas are welcome. **Do not paste real data** (accounts, names, amounts, PDFs).
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem do you want to solve?
+      description: Describe it from your own use, not from the solution.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: How do you picture it?
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives you considered (optional)
+  - type: checkboxes
+    id: help
+    attributes:
+      label: Collaboration
+      options:
+        - label: I would like to try implementing it myself

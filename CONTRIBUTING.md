@@ -1,39 +1,39 @@
-# Cómo contribuir
+# Contributing
 
-¡Gracias por tu interés! Este es un proyecto personal, pero las ideas, los reportes de errores y los cambios son bienvenidos.
+Thanks for your interest! This is a personal project, but ideas, bug reports and pull requests are welcome.
 
-## Antes de empezar
+## Before you start
 
-- **Nunca publiques datos reales.** Ni en issues, ni en PRs, ni en capturas, ni en pruebas: nada de números de cuenta o tarjeta, nombres, montos reales, estados de cuenta en PDF ni el contenido de tu `secrets.toml`. Usa siempre datos inventados.
-- Para algo grande (un banco nuevo, un cambio de interfaz), abre primero un issue y lo hablamos antes de que inviertas tiempo.
+- **Never share real data.** Not in issues, PRs, screenshots or tests: no account or card numbers, names, real amounts, bank-statement PDFs or the contents of your `secrets.toml`. Always use made-up data.
+- For anything big (a new bank, a UI change), open an issue first so we can talk it through before you invest time.
 
-## Preparar el entorno
+## Set up your environment
 
-Sigue la [puesta en marcha del README](README.md#puesta-en-marcha). Para desarrollar no necesitas tu hoja real: las pruebas usan datos inventados y no tocan Google.
+Follow the [Getting started section of the README](README.md#getting-started). You do not need your real sheet to develop: the tests use made-up data and never touch Google.
 
 ```bash
 pip install -r requirements.txt
 python -m unittest discover tests
 ```
 
-## Flujo de trabajo
+## Workflow
 
-1. Haz un fork y crea una rama **desde `dev`** (por ejemplo `feature/mi-cambio`).
-2. Haz tus cambios, con pruebas si tocan lógica (parser, clasificador, presupuesto).
-3. Comprueba que `python -m unittest discover tests` pasa.
-4. Abre el PR **hacia `dev`**. A `main` solo se entra desde `dev`; cualquier otro PR a `main` se cierra solo.
+1. Fork the repo and create a branch **from `dev`** (for example `feature/my-change`).
+2. Make your changes, with tests if they touch logic (parser, classifier, budget).
+3. Check that `python -m unittest discover tests` passes.
+4. Open the PR **against `dev`**. Changes only reach `main` from `dev`; any other PR to `main` is closed automatically.
 
-## Criterios
+## Guidelines
 
-- **Pruebas con datos ficticios.** Si añades un caso del banco, inventa los nombres, cuentas y montos (por ejemplo `ANA PEREZ`).
-- **Privacidad primero.** Lo que se envíe a la IA opcional debe pasar por el enmascarado de `llm.py`. Cualquier cambio ahí necesita su prueba.
-- **Idioma:** la interfaz y la documentación están en español.
-- **Cambios pequeños y enfocados.** Un PR, una idea.
+- **Tests with fictional data.** If you add a bank case, invent the names, accounts and amounts (for example `ANA PEREZ`).
+- **Privacy first.** Anything sent to the optional AI must go through the masking in `llm.py`. Any change there needs its test.
+- **Language:** the code, comments, docs and commit messages are in English. The app interface is available in English and Spanish.
+- **Small, focused changes.** One PR, one idea.
 
-## Añadir un banco nuevo
+## Adding a new bank
 
-Hoy solo se leen estados de Banco General (Panamá). Para otro banco hace falta un lector como `parser_bg.py`: devuelve los movimientos y **valida que los saldos cuadren**. Escríbelo contra un PDF de ejemplo con datos inventados y añade sus pruebas.
+Today only Banco General (Panama) statements are read. Another bank needs a reader like `parser_bg.py`: it returns the movements and **checks that the balances add up**. Write it against a sample PDF with made-up data and add its tests.
 
-## Reportar un error o proponer una mejora
+## Reporting a bug or suggesting an improvement
 
-Usa las plantillas al abrir un [issue](../../issues/new/choose). Cuanto más concreto seas (qué hiciste, qué esperabas, qué pasó), más rápido se puede resolver.
+Use the templates when opening an [issue](../../issues/new/choose). The more concrete you are (what you did, what you expected, what happened), the faster it can be solved.
