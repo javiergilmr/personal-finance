@@ -3,7 +3,7 @@
 **Una app web sencilla para controlar tu presupuesto, tus gastos y tu ahorro mes a mes, usando una hoja de Google Sheets como base de datos.**
 
 ![Python](https://img.shields.io/badge/Python-3.13-3776AB?logo=python&logoColor=white)
-![Streamlit](https://img.shields.io/badge/Streamlit-1.46+-FF4B4B?logo=streamlit&logoColor=white)
+![Streamlit](https://img.shields.io/badge/Streamlit-1.68+-FF4B4B?logo=streamlit&logoColor=white)
 ![Google Sheets](https://img.shields.io/badge/Datos-Google%20Sheets-34A853?logo=googlesheets&logoColor=white)
 ![License: MIT](https://img.shields.io/badge/Licencia-MIT-yellow.svg)
 
@@ -33,14 +33,16 @@ Los datos siguen siendo **tuyos y legibles**: viven en una hoja de Google Sheets
 
 | | |
 |---|---|
-| 📊 **Resumen mensual** | Ingresos, gastos totales, gastos fijos, gastos variables, ahorro y porcentaje de ahorro del mes. |
+| 📊 **Resumen mensual** | Ingresos, ahorros utilizados, gastos totales, fijos y variables, ahorro y porcentaje de ahorro del mes, más la fecha hasta la que llegan los datos del banco. Se abre en el último mes cerrado. |
+| 💳 **Ahorros utilizados** | El dinero que pasas de tus otras cuentas a la principal para cubrir compras grandes se muestra aparte: no cuenta como ingreso ni altera el ahorro del mes. Las salidas hacia tus otras cuentas se guardan como «Envío a otra cuenta». |
 | 📈 **Gráficas** | Gastos y ahorro de los últimos 12 meses, y gasto por categoría comparado con el presupuesto. |
 | ➕ **Registro rápido** | Formulario para añadir ingresos y gastos, con categorías propias. |
 | 🔁 **Gastos fijos recurrentes** | Copia en un clic los gastos fijos del mes anterior al mes actual. |
-| 🎯 **Presupuesto por mes** | Monto mensual por categoría con historial: los cambios aplican desde ese mes en adelante sin alterar los anteriores. Alerta cuando se excede. |
-| 📥 **Importar estado de cuenta** | Sube el PDF de Banco General: valida que los saldos cuadren, omite lo ya importado, aprende tus categorías como reglas y te deja revisar con ✅ antes de guardar. Las transferencias entre tus cuentas no cuentan como ingreso ni gasto. |
+| 🎯 **Presupuesto por mes** | Monto mensual por categoría con historial. Al guardar eliges entre «desde este mes en adelante» y «solo para este mes» (un extra puntual: el mes siguiente vuelve a su valor). Los meses anteriores no se alteran. Alerta cuando se excede. |
+| 📥 **Importar estado de cuenta** | Sube el PDF de Banco General: valida que los saldos cuadren, omite lo ya importado, aprende tus categorías como reglas y te deja revisar con ✅ antes de guardar. Las transferencias entre tus cuentas no cuentan como ingreso ni gasto. Por ahora solo lee estados de **Banco General (Panamá)**. |
 | ✨ **Sugerencias con IA** *(opcional)* | Con una API key de Anthropic, Claude propone la categoría de los comercios nuevos. Solo recibe descripciones enmascaradas, y lo que apruebes queda como regla para la próxima vez. Sin key, todo funciona igual con reglas y a mano. |
-| 📋 **Historial** | Lista de movimientos por mes, con opción de borrar. |
+| 📋 **Movimientos** | Lista por mes donde puedes corregir tipo, clase y categoría (el monto, la fecha y la descripción no se tocan), recordar la corrección como regla para próximos estados, y borrar. |
+| 🖥️ **Como app de escritorio** *(Windows)* | Un acceso directo abre la app en su propia ventana, con el servidor oculto, y lo apaga al cerrarla. |
 | 🌗 **Modo día / noche** | Sigue el tema del sistema o se cambia manualmente. |
 
 ## Cómo funciona
@@ -50,6 +52,8 @@ flowchart LR
     U([Usuario]) -->|navegador| A[App Streamlit<br/>app.py]
     A -->|lee / escribe<br/>sheets.py + gspread| G[(Google Sheets<br/>en tu Drive)]
     S[[Cuenta de servicio<br/>de Google]] -. autoriza .-> A
+    P[/PDF del banco/] -->|parser_bg.py<br/>en tu equipo| A
+    A -. "opcional: solo texto<br/>enmascarado (llm.py)" .-> L[Claude API]
 ```
 
 - **Interfaz:** [Streamlit](https://streamlit.io) en Python, con gráficas hechas en [Altair](https://altair-viz.github.io).
@@ -107,6 +111,10 @@ streamlit run app.py
 
 La app se abre en <http://localhost:8501>.
 
+**En Windows, como app:** ejecuta una vez `powershell -ExecutionPolicy Bypass -File .\crear-acceso-directo.ps1`. Crea el acceso directo «Finanzas Personales» en el Escritorio y el menú Inicio: abre la app en su propia ventana (Edge o Chrome) y, al cerrarla, apaga el servidor. Su registro queda en `%LOCALAPPDATA%\FinanzasPersonales\servidor.log`.
+
+**Sugerencias con IA (opcional):** añade `anthropic_api_key` (y, si quieres, `anthropic_model`) a `secrets.toml`, o define la variable de entorno `ANTHROPIC_API_KEY`.
+
 ## Publicar en internet (opcional)
 
 La app se puede desplegar gratis en [Streamlit Community Cloud](https://share.streamlit.io):
@@ -127,6 +135,10 @@ Cada `git push` a `main` actualiza la app publicada automáticamente.
 ├── clasificador.py                # Reglas aprendidas + reglas integradas
 ├── llm.py                         # Sugerencias de categoría con Claude (opcional) y enmascarado de datos
 ├── tests/                         # python -m unittest discover tests
+├── iniciar.bat                    # Lanzador de escritorio (Windows)
+├── iniciar-oculto.vbs             # Igual, sin ventana de consola
+├── crear-acceso-directo.ps1       # Crea el acceso directo y usa assets/icono.ico
+├── assets/ · docs/                # Icono y capturas del README
 ├── requirements.txt
 └── .streamlit/
     ├── config.toml                # Temas claro y oscuro
@@ -150,6 +162,7 @@ Puedes editar la hoja directamente. Para ver los cambios en la app, pulsa **🔄
 - `.streamlit/secrets.toml` y los archivos `.json` están en `.gitignore`, así que **nunca se suben al repositorio**.
 - La cuenta de servicio solo puede acceder a las hojas que compartas explícitamente con ella.
 - No hay servidores ni bases de datos de terceros: tus datos están únicamente en tu Google Drive.
+- Los PDF se leen en tu equipo y no se guardan: solo se guardan los movimientos que apruebas.
 - **Excepción, solo si activas las sugerencias con IA:** se envían a Anthropic las descripciones de los comercios *nuevos*, **enmascaradas**: sin números de cuenta ni tarjeta, sin tu nombre y sin nombres de terceros (`[PERSONA]`). Antes de enviar, la app te muestra exactamente qué saldrá. Los montos individuales, las fechas y tu historial no se envían. Sin `anthropic_api_key` no sale nada de tu Drive.
 
 ## Licencia
