@@ -22,22 +22,24 @@ import i18n
 import llm
 import parser_bg
 import sheets
+from i18n import t
 
 
 def _base_profile() -> dict[str, tuple[str, str]]:
     """Type and class implied by each well-known category (completed with your history and rules)."""
-    names = i18n.builtin_category_names()
-    return {
-        names["transfer_out"]: (cl.TRANSFER, cl.NO_CLASS),
-        names["card_payment"]: (cl.TRANSFER, cl.NO_CLASS),
-        names["used_savings"]: (cl.USED_SAVINGS, cl.NO_CLASS),
-        names["salary"]: (cl.INCOME, cl.NO_CLASS),
-        "Freelance": (cl.INCOME, cl.NO_CLASS),
-        names["interest"]: (cl.INCOME, cl.NO_CLASS),
-    }
+    profile = {"Freelance": (cl.INCOME, cl.NO_CLASS)}
+    for names in i18n.all_builtin_category_names():  # every language: data may have been saved in another one
+        profile.update({
+            names["transfer_out"]: (cl.TRANSFER, cl.NO_CLASS),
+            names["card_payment"]: (cl.TRANSFER, cl.NO_CLASS),
+            names["used_savings"]: (cl.USED_SAVINGS, cl.NO_CLASS),
+            names["salary"]: (cl.INCOME, cl.NO_CLASS),
+            names["interest"]: (cl.INCOME, cl.NO_CLASS),
+        })
+    return profile
 
 
-@st.cache_data(show_spinner="Leyendo el PDF…")
+@st.cache_data(show_spinner=False)
 def _read(content: bytes) -> parser_bg.Statement:
     return parser_bg.read_pdf(content)
 
@@ -61,59 +63,60 @@ def _period_of(statement: parser_bg.Statement, dates) -> pd.Period:
 
 def _success_screen(ok: dict, month_name) -> None:
     with st.container(border=True):
+        month_text = f"{i18n.month_long(ok['month'].month)} {ok['month'].year}"
         st.success(
-            f"Listo: se importaron **{ok['n']}** movimientos de "
-            f"**{i18n.month_long(ok['month'].month)} {ok['month'].year}**"
-            + (f" y se guardaron **{ok['rules']}** regla(s) nueva(s)." if ok["rules"] else ".")
+            t("Done: **{n}** transactions of **{month}** were imported and **{rules}** new rule(s) saved.",
+              n=ok["n"], month=month_text, rules=ok["rules"])
+            if ok["rules"] else
+            t("Done: **{n}** transactions of **{month}** were imported.", n=ok["n"], month=month_text)
         )
         c1, c2, c3, c4 = st.columns(4)
-        c1.metric("Gastos", ok["expenses"])
-        c2.metric("Ingresos", ok["income"])
-        c3.metric("Ahorros utilizados", ok["used_savings"])
-        c4.metric("Transferencias (no cuentan)", ok["transfers"])
+        c1.metric(t("Expenses"), ok["expenses"])
+        c2.metric(t("Income"), ok["income"])
+        c3.metric(t("Used savings"), ok["used_savings"])
+        c4.metric(t("Transfers (not counted)"), ok["transfers"])
         b1, b2, _ = st.columns([2, 2, 3])
-        if b1.button(f"📊 Ver resumen de {month_name(ok['month'])}", type="primary"):
+        if b1.button(t("📊 View summary of {month}", month=month_name(ok["month"])), type="primary"):
             st.session_state["go_to_month"] = ok["month"]
             st.session_state["open_summary"] = True
             del st.session_state["imp_ok"]
             st.rerun()
-        if b2.button("Importar otro estado"):
+        if b2.button(t("Import another statement")):
             del st.session_state["imp_ok"]
             st.rerun()
 
 
 def import_tab(txns: pd.DataFrame, base_categories: list[str], money, month_name) -> None:
-    st.subheader("Importar estado de cuenta")
+    st.subheader(t("Import bank statement"))
     if "imp_ok" in st.session_state:
         _success_screen(st.session_state["imp_ok"], month_name)
         return
 
     n = st.session_state.get("imp_n", 0)  # changing the uploader key empties it
-    uploaded = st.file_uploader("Estado de cuenta de Banco General (PDF)", type="pdf", key=f"imp_pdf_{n}")
+    uploaded = st.file_uploader(t("Banco General statement (PDF)"), type="pdf", key=f"imp_pdf_{n}")
     if uploaded is None:
-        st.caption(
-            "Sube el PDF y revisa cada movimiento antes de guardarlo. "
-            "Las categorías que elijas se recuerdan para los próximos estados."
-        )
+        st.caption(t("Upload the PDF and review each transaction before saving it. "
+                     "The categories you choose are remembered for the next statements."))
         return
 
-    statement = _read(uploaded.getvalue())
+    with st.spinner(t("Reading the PDF…")):
+        statement = _read(uploaded.getvalue())
     for e in statement.errors:
-        st.error(e)
+        st.error(i18n.show(e))
     if statement.errors:
         st.stop()
 
     # --- New transactions (without the ones already imported) ---
     existing = set(txns["key"]) - {""}
     rows, repeated = [], 0
-    for t in statement.transactions:
-        key = parser_bg.transaction_key(statement, t)
+    for txn in statement.transactions:
+        key = parser_bg.transaction_key(statement, txn)
         if key in existing:
             repeated += 1
             continue
         rows.append({
-            "key": key, "date": t.date, "original": t.description,
-            "description": cl.clean(t.description), "bank_amount": t.amount, "out_of_period": t.out_of_period,
+            "key": key, "date": txn.date, "original": txn.description,
+            "description": cl.clean(txn.description), "bank_amount": txn.amount, "out_of_period": txn.out_of_period,
         })
 
     rules = sheets.read_rules()
@@ -125,31 +128,32 @@ def import_tab(txns: pd.DataFrame, base_categories: list[str], money, month_name
 
     # --- Summary ---
     with st.container(border=True):
-        st.markdown(f"**{statement.bank}** · cuenta {statement.account} · {statement.holder}")
+        st.markdown(t("**{bank}** · account {account} · {holder}", bank=statement.bank, account=statement.account, holder=statement.holder))
         c1, c2, c3, c4 = st.columns(4)
         if statement.period:
-            c1.metric("Periodo", f"{i18n.month_long(statement.period[1]).capitalize()} {statement.period[0]}")
-        c2.metric("Movimientos nuevos", len(rows),
-                  delta=f"{repeated} ya importados" if repeated else None, delta_color="off")
-        c3.metric("Saldos", "✅ Cuadran",
-                  help=f"Saldo inicial ${statement.opening_balance:,.2f} → final ${statement.closing_balance:,.2f}"
+            c1.metric(t("Period"), f"{i18n.month_long(statement.period[1]).capitalize()} {statement.period[0]}")
+        c2.metric(t("New transactions"), len(rows),
+                  delta=t("{n} already imported", n=repeated) if repeated else None, delta_color="off")
+        c3.metric(t("Balances"), t("✅ Match"),
+                  help=t("Opening balance ${opening} → closing ${closing}",
+                         opening=f"{statement.opening_balance:,.2f}", closing=f"{statement.closing_balance:,.2f}")
                   if statement.opening_balance is not None and statement.closing_balance is not None else None)
-        c4.metric("Resueltos solos", f"{resolved} de {len(rows)}" if rows else "—",
-                  help="Los clasifican tus reglas aprendidas y las reglas integradas del banco.")
+        c4.metric(t("Resolved automatically"), t("{n} of {total}", n=resolved, total=len(rows)) if rows else "—",
+                  help=t("Classified by your learned rules and the built-in bank rules."))
     for w in statement.warnings:
-        st.caption(f"ℹ️ {w} Vienen desmarcados en la revisión.")
+        st.caption("ℹ️ " + i18n.show(w) + " " + t("They come unchecked in the review."))
     if not rows:
-        st.info("Todos los movimientos de este PDF ya estaban importados.")
+        st.info(t("All the transactions in this PDF were already imported."))
         return
 
     categories = sorted(
         set(base_categories) | set(i18n.suggested_categories()) | {r["category"] for r in rules}
         | set(txns["category"].astype(str)) - {""}
     )
-    with st.expander("➕ Crear categorías nuevas"):
+    with st.expander(t("➕ Create new categories")):
         extra = st.text_input(
-            "Separadas por coma", key=f"imp_extra_{uploaded.file_id}",
-            help="Aparecen en las listas de abajo. La IA también puede proponer categorías nuevas.",
+            t("Separated by commas"), key=f"imp_extra_{uploaded.file_id}",
+            help=t("They appear in the lists below. The AI can also propose new categories."),
         )
     categories = sorted(set(categories) | {c.strip() for c in extra.split(",") if c.strip()})
 
@@ -161,7 +165,7 @@ def import_tab(txns: pd.DataFrame, base_categories: list[str], money, month_name
     ).query("pending")
     new_rules: list[dict] = []
     if not unruled.empty:
-        st.markdown("#### 1. Clasifica los comercios nuevos (una sola vez)")
+        st.markdown("#### " + t("1. Classify the new merchants (only once)"))
         groups = (
             unruled.groupby("pattern", as_index=False)
             .agg(times=("key", "size"), total=("bank_amount", "sum"), type=("type", "first"))
@@ -176,36 +180,32 @@ def import_tab(txns: pd.DataFrame, base_categories: list[str], money, month_name
         if llm.available():
             def ask_ai() -> None:
                 try:
-                    with st.spinner("Consultando a Claude…"):
+                    with st.spinner(t("Asking Claude…")):
                         st.session_state[ai_key] = llm.suggest(to_send, statement.holder, categories, rules)
                     st.rerun()
                 except llm.AIError as e:
-                    st.error(str(e))
+                    st.error(i18n.show(e.args[0]))
 
             b1, b2 = st.columns([2, 3], vertical_alignment="center")
-            if b1.button(f"✨ Sugerir {len(to_send)} categorías con IA", type="primary",
+            if b1.button(t("✨ Suggest {n} categories with AI", n=len(to_send)), type="primary",
                          disabled=not to_send, key=f"btn_{ai_key}"):
                 ask_ai()
-            auto = b2.checkbox("Sugerir automáticamente al subir", key="imp_auto_ai")
+            auto = b2.checkbox(t("Suggest automatically on upload"), key="imp_auto_ai")
             attempts = st.session_state.setdefault("imp_ai_attempts", set())
             if auto and to_send and ai_key not in st.session_state and ai_key not in attempts:
                 attempts.add(ai_key)  # a single automatic attempt per file, even if it fails
                 ask_ai()
-            with st.expander("Ver qué se enviará a Anthropic"):
-                st.caption(
-                    "Solo estas descripciones **enmascaradas** (sin números de cuenta ni tarjeta, sin tu "
-                    "nombre y sin nombres de terceros), junto con tus reglas confirmadas como ejemplos. "
-                    "Las sugerencias llegan rellenadas: revísalas, nada se guarda hasta que importes."
-                )
+            with st.expander(t("See what will be sent to Anthropic")):
+                st.caption(t("Only these **masked** descriptions (no account or card numbers, no your "
+                             "name and no third-party names), together with your confirmed rules as examples. "
+                             "Suggestions arrive filled in: review them, nothing is saved until you import."))
                 st.dataframe(
                     pd.DataFrame(llm.prepare(to_send, statement.holder)).drop(columns="id"),
                     hide_index=True, width="stretch", height=200,
                 )
         else:
-            st.caption(
-                "✨ Sugerencias con IA desactivadas (opcional): añade `anthropic_api_key` a "
-                "`.streamlit/secrets.toml` para activarlas."
-            )
+            st.caption(t("✨ AI suggestions are off (optional): add `anthropic_api_key` to "
+                         "`.streamlit/secrets.toml` to enable them."))
         suggested: dict = st.session_state.get(ai_key, {})
         for i, pattern in groups["pattern"].items():
             if pattern in suggested:
@@ -222,10 +222,10 @@ def import_tab(txns: pd.DataFrame, base_categories: list[str], money, month_name
         shown["cost_class"] = shown["cost_class"].map(lambda c: i18n.label("class", c))
 
         advanced = st.toggle(
-            "Opciones avanzadas (tipo, clase y patrón)", key="imp_advanced",
-            help="Por defecto, tipo y clase se deducen de la categoría. Aquí puedes cambiarlos y "
-                 "acortar el patrón para que una regla cubra variantes "
-                 "(p. ej. `ACH XPRESS A LUIS ORTEGA`).",
+            t("Advanced options (type, class and pattern)"), key="imp_advanced",
+            help=t("By default, type and class are deduced from the category. Here you can change them and "
+                   "shorten the pattern so one rule covers variants "
+                   "(e.g. `ACH XPRESS A LUIS ORTEGA`)."),
         )
         progress = st.empty()
         edited = st.data_editor(
@@ -235,13 +235,13 @@ def import_tab(txns: pd.DataFrame, base_categories: list[str], money, month_name
             column_order=None if advanced else ["ai", "pattern", "times", "total", "category"],
             disabled=["ai", "times", "total"] if advanced else ["ai", "pattern", "times", "total", "type", "cost_class"],
             column_config={
-                "ai": st.column_config.TextColumn("IA", width="small"),
-                "pattern": st.column_config.TextColumn("Comercio", required=True),
-                "times": st.column_config.NumberColumn("Veces"),
-                "total": st.column_config.NumberColumn("Total", format="dollar"),
-                "type": st.column_config.SelectboxColumn("Tipo", options=i18n.labels("type", cl.TYPES), required=True),
-                "cost_class": st.column_config.SelectboxColumn("Clase", options=i18n.labels("class", cl.CLASSES), required=True),
-                "category": st.column_config.SelectboxColumn("Categoría", options=categories),
+                "ai": st.column_config.TextColumn(t("AI"), width="small"),
+                "pattern": st.column_config.TextColumn(t("Merchant"), required=True),
+                "times": st.column_config.NumberColumn(t("Times")),
+                "total": st.column_config.NumberColumn(t("Total"), format="dollar"),
+                "type": st.column_config.SelectboxColumn(t("Type"), options=i18n.labels("type", cl.TYPES), required=True),
+                "cost_class": st.column_config.SelectboxColumn(t("Class"), options=i18n.labels("class", cl.CLASSES), required=True),
+                "category": st.column_config.SelectboxColumn(t("Category"), options=categories),
             },
         )
         for idx, r in edited.iterrows():
@@ -254,8 +254,8 @@ def import_tab(txns: pd.DataFrame, base_categories: list[str], money, month_name
                 new_rules.append({"pattern": pattern, "type": kind, "cost_class": cost_class, "category": r["category"]})
         done = int(edited["category"].fillna("").astype(bool).sum())
         progress.progress(
-            done / len(edited), text=f"{done} de {len(edited)} clasificados"
-            + ("" if done == len(edited) else " · los demás quedan para la revisión manual"),
+            done / len(edited), text=t("{done} of {total} classified", done=done, total=len(edited))
+            + ("" if done == len(edited) else " · " + t("the rest are left for the manual review")),
         )
 
     # --- Step 2: row-by-row review ---
@@ -271,13 +271,12 @@ def import_tab(txns: pd.DataFrame, base_categories: list[str], money, month_name
         "category": [c.category or None for c in classified],
         "origin": [i18n.label("origin", c.origin) for c in classified],
     })
-    st.markdown("#### 2. Revisa y marca lo que quieres guardar")
-    st.caption(
-        "Tipo **Ahorro utilizado** = dinero que entra desde tus otras cuentas para cubrir gastos "
-        "(no es ingreso). Tipo **Transferencia** = salida hacia tus otras cuentas («Envío a otra cuenta») "
-        "o pago de tu tarjeta: se guarda pero no cuenta como ingreso ni gasto. Un abono de comercio "
-        "(reembolso) se guarda como gasto negativo. 📅 = movimiento de otro mes."
-    )
+    st.markdown("#### " + t("2. Review and check what you want to save"))
+    st.caption(t("Type **Used savings** = money coming in from your other accounts to cover expenses "
+                 "(not income). Type **Transfer** = money going out to your other accounts (\"{transfer_out}\") "
+                 "or your card payment: it is saved but counts neither as income nor as expense. A merchant "
+                 "credit (refund) is saved as a negative expense. 📅 = transaction from another month.",
+                 transfer_out=names["transfer_out"]))
     ed = st.data_editor(
         review,
         key=f"imp_rev_{uploaded.file_id}_{len(rules)}",
@@ -285,13 +284,13 @@ def import_tab(txns: pd.DataFrame, base_categories: list[str], money, month_name
         disabled=["date", "description", "bank_amount", "origin"],
         column_config={
             "import": st.column_config.CheckboxColumn("✅"),
-            "date": st.column_config.DateColumn("Fecha", format="DD/MM/YYYY"),
-            "description": "Descripción",
-            "bank_amount": st.column_config.NumberColumn("Monto banco", format="dollar"),
-            "type": st.column_config.SelectboxColumn("Tipo", options=i18n.labels("type", cl.TYPES), required=True),
-            "cost_class": st.column_config.SelectboxColumn("Clase", options=i18n.labels("class", cl.CLASSES), required=True),
-            "category": st.column_config.SelectboxColumn("Categoría", options=categories),
-            "origin": "Origen",
+            "date": st.column_config.DateColumn(t("Date"), format="DD/MM/YYYY"),
+            "description": t("Description"),
+            "bank_amount": st.column_config.NumberColumn(t("Bank amount"), format="dollar"),
+            "type": st.column_config.SelectboxColumn(t("Type"), options=i18n.labels("type", cl.TYPES), required=True),
+            "cost_class": st.column_config.SelectboxColumn(t("Class"), options=i18n.labels("class", cl.CLASSES), required=True),
+            "category": st.column_config.SelectboxColumn(t("Category"), options=categories),
+            "origin": t("Origin"),
         },
     )
 
@@ -303,14 +302,14 @@ def import_tab(txns: pd.DataFrame, base_categories: list[str], money, month_name
     income = sum(a for a, t in zip(stored, chosen["type"]) if t == cl.INCOME)
     used_savings = sum(a for a, t in zip(stored, chosen["type"]) if t == cl.USED_SAVINGS)
     c1, c2, c3, c4 = st.columns(4)
-    c1.metric("Seleccionados", f"{len(chosen)} de {len(ed)}")
-    c2.metric("Gastos", money(expenses))
-    c3.metric("Ingresos", money(income))
-    c4.metric("Ahorros utilizados", money(used_savings))
+    c1.metric(t("Selected"), t("{n} of {total}", n=len(chosen), total=len(ed)))
+    c2.metric(t("Expenses"), money(expenses))
+    c3.metric(t("Income"), money(income))
+    c4.metric(t("Used savings"), money(used_savings))
     if not no_category.empty:
-        st.warning(f"{len(no_category)} movimiento(s) marcados no tienen categoría. Elígela o desmárcalos.")
+        st.warning(t("{n} checked transaction(s) have no category. Choose one or uncheck them.", n=len(no_category)))
 
-    if st.button("Importar seleccionados", type="primary", disabled=chosen.empty or not no_category.empty):
+    if st.button(t("Import selected"), type="primary", disabled=chosen.empty or not no_category.empty):
         to_save = []
         for idx, r in chosen.iterrows():
             kind, cost_class = cl.consistent(r["type"], r["cost_class"])

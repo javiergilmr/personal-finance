@@ -20,6 +20,8 @@ import re
 from dataclasses import dataclass, field
 from datetime import date
 
+from i18n import msg
+
 SPANISH_MONTHS_ABBR = {
     "ene": 1, "feb": 2, "mar": 3, "abr": 4, "may": 5, "jun": 6,
     "jul": 7, "ago": 8, "sep": 9, "set": 9, "oct": 10, "nov": 11, "dic": 12,
@@ -159,23 +161,26 @@ def parse(pages: list[dict]) -> Statement:
     for page in pages:
         rows += _page_rows(page["words"])
     if not rows:
-        statement.errors.append("No se encontraron movimientos. ¿Es un estado de cuenta de Banco General?")
+        statement.errors.append(msg("No transactions were found. Is it a Banco General statement?"))
         return statement
 
     previous = None if statement.opening_balance is None else round(statement.opening_balance * 100)
     for r in rows:
         day = _parse_date(r["anchor"]["text"])
         if len(r["amounts"]) != 2 or not r["description"]:
-            statement.errors.append(
-                f"No pude leer la fila del {day:%d/%m/%Y}: «{r['description'] or 'sin descripción'}»."
-            )
+            statement.errors.append(msg(
+                "Could not read the row of {date}: \"{description}\".",
+                date=f"{day:%d/%m/%Y}", description=r["description"] or msg("no description"),
+            ))
             continue
         amount, balance = _cents(r["amounts"][0]), _cents(r["amounts"][1])
         if previous is not None and previous + amount != balance:
-            statement.errors.append(
-                f"El saldo no cuadra en «{r['description']}» ({day:%d/%m/%Y}): "
-                f"esperaba ${(previous + amount) / 100:,.2f} y el PDF dice ${balance / 100:,.2f}."
-            )
+            statement.errors.append(msg(
+                "The balance does not add up at \"{description}\" ({date}): "
+                "expected ${expected} but the PDF says ${found}.",
+                description=r["description"], date=f"{day:%d/%m/%Y}",
+                expected=f"{(previous + amount) / 100:,.2f}", found=f"{balance / 100:,.2f}",
+            ))
         previous = balance
         statement.transactions.append(Transaction(
             date=day, description=r["description"], amount=amount / 100, balance=balance / 100,
@@ -187,7 +192,7 @@ def parse(pages: list[dict]) -> Statement:
 
 def _validate_period(statement: Statement) -> None:
     if statement.period is None:
-        statement.warnings.append("No pude leer el periodo del estado de cuenta; no se validó el saldo final.")
+        statement.warnings.append(msg("Could not read the statement period; the closing balance was not validated."))
         return
     year, month = statement.period
     inside = [t for t in statement.transactions if (t.date.year, t.date.month) == (year, month)]
@@ -195,15 +200,15 @@ def _validate_period(statement: Statement) -> None:
         t.out_of_period = (t.date.year, t.date.month) != (year, month)
     outside = len(statement.transactions) - len(inside)
     if outside:
-        statement.warnings.append(
-            f"{outside} movimiento(s) son de otro mes distinto al periodo del estado de cuenta."
-        )
+        statement.warnings.append(msg(
+            "{n} transaction(s) belong to a month other than the statement period.", n=outside))
     if statement.closing_balance is not None and inside:
         if round(inside[-1].balance * 100) != round(statement.closing_balance * 100):
-            statement.errors.append(
-                f"El saldo tras el último movimiento del periodo (${inside[-1].balance:,.2f}) "
-                f"no coincide con el saldo final del encabezado (${statement.closing_balance:,.2f})."
-            )
+            statement.errors.append(msg(
+                "The balance after the last transaction of the period (${last}) "
+                "does not match the closing balance in the header (${closing}).",
+                last=f"{inside[-1].balance:,.2f}", closing=f"{statement.closing_balance:,.2f}",
+            ))
 
 
 def read_pdf(content: bytes) -> Statement:
@@ -220,7 +225,7 @@ def read_pdf(content: bytes) -> Statement:
                 })
     except Exception as e:  # corrupt or protected PDF, etc.
         statement = Statement()
-        statement.errors.append(f"No se pudo abrir el PDF: {e}")
+        statement.errors.append(msg("The PDF could not be opened: {error}", error=e))
         return statement
     return parse(pages)
 

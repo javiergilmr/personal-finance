@@ -56,11 +56,11 @@ class ParserTest(unittest.TestCase):
     def test_balance_that_does_not_add_up_is_an_error(self):
         bad = [row(150, "01-nov-2026", "-$10.00", "$95.00", [("COMPRA", 150)])]
         s = parser_bg.parse([page(bad)])
-        self.assertTrue(any("no cuadra" in x for x in s.errors))
+        self.assertTrue(any("does not add up" in x for x in s.errors))
 
     def test_different_closing_balance_is_an_error(self):
         s = parser_bg.parse([page(ROWS[:1])])  # ends at $90, the header says $85
-        self.assertTrue(any("saldo final" in x for x in s.errors))
+        self.assertTrue(any("closing balance" in x for x in s.errors))
 
     def test_pdf_without_a_table(self):
         s = parser_bg.parse([{"text": "hello", "words": []}])
@@ -107,8 +107,11 @@ class ClassifierTest(unittest.TestCase):
         self.assertEqual(cl.consistent("Used savings", "Fixed"), ("Used savings", "—"))
 
     def test_builtin_category_names_follow_the_language(self):
-        r = self.c("BANCA MOVIL PAGO VISA 4000-12XX-XXXX-1234 ANA PEREZ", -20, names=i18n.builtin_category_names())
-        self.assertEqual(r.category, "Pago de tarjeta")
+        card = "BANCA MOVIL PAGO VISA 4000-12XX-XXXX-1234 ANA PEREZ"
+        for language, expected in (("en", "Card payment"), ("es", "Pago de tarjeta")):
+            i18n.set_lang(language)
+            self.addCleanup(i18n.set_lang, "en")
+            self.assertEqual(self.c(card, -20, names=i18n.builtin_category_names()).category, expected)
 
     def test_namesake_is_not_an_own_transfer(self):
         r = self.c("YAPPY BG A PEREZ ANA MARIA", -5)  # another person: the full name does not match
@@ -137,6 +140,9 @@ class ClassifierTest(unittest.TestCase):
 
 
 class I18nTest(unittest.TestCase):
+    def setUp(self):
+        self.addCleanup(i18n.set_lang, "en")
+
     def test_labels_round_trip(self):
         for kind, codes in (("type", cl.TYPES), ("class", cl.CLASSES)):
             for code in codes:
@@ -144,6 +150,62 @@ class I18nTest(unittest.TestCase):
 
     def test_unknown_codes_come_back_unchanged(self):
         self.assertEqual(i18n.label("type", "Mystery"), "Mystery")
+
+    def test_labels_follow_the_language(self):
+        i18n.set_lang("es")
+        self.assertEqual(i18n.label("type", "Expense"), "Gasto")
+        self.assertEqual(i18n.code("type", "Gasto"), "Expense")
+        i18n.set_lang("en")
+        self.assertEqual(i18n.label("type", "Expense"), "Expense")
+
+    def test_browser_language_detection(self):
+        self.assertEqual(i18n.detect_language("es-PA"), "es")
+        self.assertEqual(i18n.detect_language("ES"), "es")
+        self.assertEqual(i18n.detect_language("en-US"), "en")
+        self.assertEqual(i18n.detect_language("fr-FR"), "en")
+        self.assertEqual(i18n.detect_language(None), "en")
+
+    def test_t_translates_and_fills_params(self):
+        self.assertEqual(i18n.t("Save"), "Save")
+        i18n.set_lang("es")
+        self.assertEqual(i18n.t("Save"), "Guardar")
+        self.assertEqual(i18n.t("Budget of {month}", month="Dic 2026"), "Presupuesto de Dic 2026")
+        self.assertEqual(i18n.t("Not in the catalog"), "Not in the catalog")
+
+    def test_msg_is_english_text_but_shows_in_the_current_language(self):
+        m = i18n.msg("{n} already imported", n=3)
+        self.assertEqual(str(m), "3 already imported")
+        i18n.set_lang("es")
+        self.assertEqual(i18n.show(m), "3 ya importados")
+        self.assertEqual(i18n.show("plain"), "plain")
+        import pickle
+        self.assertEqual(i18n.show(pickle.loads(pickle.dumps(m))), "3 ya importados")
+
+    def test_nested_msg_params_are_translated_too(self):
+        m = i18n.msg("Could not read the row of {date}: \"{description}\".", date="01/12/2026",
+                     description=i18n.msg("no description"))
+        i18n.set_lang("es")
+        self.assertIn("sin descripción", i18n.show(m))
+
+    def test_every_text_in_the_code_has_a_spanish_translation(self):
+        import ast
+        root = Path(__file__).resolve().parent.parent
+        used = set()
+        for name in ("app.py", "import_ui.py", "parser_bg.py", "llm.py"):
+            for node in ast.walk(ast.parse((root / name).read_text(encoding="utf-8"))):
+                if (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+                        and node.func.id in ("t", "msg")):
+                    self.assertIsInstance(node.args[0], ast.Constant, f"{name}:{node.lineno} must be a literal")
+                    used.add(node.args[0].value)
+        spanish = i18n.STRINGS["es"]
+        self.assertEqual(sorted(used - set(spanish)), [], "missing Spanish translation")
+        self.assertEqual(sorted(set(spanish) - used), [], "translation of a text that is no longer used")
+
+    def test_translations_keep_the_same_placeholders(self):
+        import string
+        fields = lambda text: sorted(f for _, f, _, _ in string.Formatter().parse(text) if f)  # noqa: E731
+        for english, spanish in i18n.STRINGS["es"].items():
+            self.assertEqual(fields(english), fields(spanish), english)
 
 
 if __name__ == "__main__":
