@@ -28,6 +28,7 @@ python -m unittest discover tests
 - **Tests with fictional data.** If you add a bank case, invent the names, accounts and amounts (for example `ANA PEREZ`).
 - **Privacy first.** Anything sent to the optional AI must go through the masking in `llm.py`. Any change there needs its test.
 - **Language:** the code, comments, docs and commit messages are in English. The app interface is available in English and Spanish.
+- **Texts in the interface:** write them in English with `t("...")` (from `i18n.py`) and add the Spanish translation to `STRINGS["es"]`. A test fails if a text has no translation or if the placeholders differ. Messages created outside the interface (parser, AI) use `msg(...)`.
 - **Small, focused changes.** One PR, one idea.
 
 ## Adding a new bank

@@ -16,6 +16,8 @@ import os
 import re
 
 import classifier as cl
+import i18n
+from i18n import msg
 
 DEFAULT_MODEL = "claude-opus-5-5"
 BATCH_SIZE = 60  # merchants per request
@@ -165,11 +167,12 @@ def suggest(
     if client is None:
         key = _api_key()
         if not key:
-            raise AIError("No hay API key de Anthropic configurada.")
+            raise AIError(msg("No Anthropic API key is configured."))
         client = anthropic.Anthropic(api_key=key)
 
     context = {
         "existing_categories": sorted(categories),
+        "language_for_new_category_names": i18n.language_name(),
         "examples_confirmed_by_the_user": _examples(rules, holder),
     }
     suggestions: dict[str, dict] = {}
@@ -191,14 +194,14 @@ def suggest(
                 )}],
             )
             if response.stop_reason == "refusal":
-                raise AIError("El modelo se negó a responder. Clasifica estos comercios a mano.")
+                raise AIError(msg("The model refused to answer. Classify these merchants by hand."))
             if response.stop_reason == "max_tokens":
-                raise AIError("La respuesta se cortó. Inténtalo con menos movimientos.")
+                raise AIError(msg("The response was cut off. Try with fewer transactions."))
             text = next((b.text for b in response.content if b.type == "text"), "")
             try:
                 results = json.loads(text)["results"]
             except (ValueError, KeyError) as e:
-                raise AIError("La respuesta de la IA no tuvo el formato esperado.") from e
+                raise AIError(msg("The AI response did not have the expected format.")) from e
             for r in results:
                 if not isinstance(r.get("id"), int) or not 0 <= r["id"] < len(batch):
                     continue
@@ -213,11 +216,11 @@ def suggest(
                     "type": r["type"], "cost_class": cost_class, "category": category,
                 }
     except anthropic.AuthenticationError as e:
-        raise AIError("La API key de Anthropic no es válida.") from e
+        raise AIError(msg("The Anthropic API key is not valid.")) from e
     except anthropic.RateLimitError as e:
-        raise AIError("Límite de uso de la API alcanzado. Inténtalo en unos minutos.") from e
+        raise AIError(msg("API usage limit reached. Try again in a few minutes.")) from e
     except anthropic.APIStatusError as e:
-        raise AIError(f"Error de la API de Anthropic ({e.status_code}): {e.message}") from e
+        raise AIError(msg("Anthropic API error ({status}): {message}", status=e.status_code, message=e.message)) from e
     except anthropic.APIConnectionError as e:
-        raise AIError("No se pudo conectar con la API de Anthropic. Revisa tu conexión.") from e
+        raise AIError(msg("Could not connect to the Anthropic API. Check your connection.")) from e
     return suggestions

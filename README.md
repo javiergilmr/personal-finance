@@ -14,8 +14,6 @@
 
 <sub>Screenshot with sample data. It shows in light or dark mode depending on your GitHub theme.</sub>
 
-> **Note:** the app interface and the Google Sheet are currently in Spanish. An English / Spanish language switch is being added.
-
 ---
 
 ## What is it for?
@@ -36,7 +34,7 @@ Your data stays **yours and readable**: it lives in a Google Sheet in your own D
 | | |
 |---|---|
 | 📊 **Monthly summary** | Income, savings used, total / fixed / variable spending, savings and savings rate for the month, plus the date up to which the bank data goes. Opens on the last closed month. |
-| 💳 **Savings used** | Money you move from your other accounts into the main one to cover big purchases is shown separately: it does not count as income and does not change the month's savings. Transfers out to your other accounts are stored as "Envío a otra cuenta" (transfer to another account). |
+| 💳 **Savings used** | Money you move from your other accounts into the main one to cover big purchases is shown separately: it does not count as income and does not change the month's savings. Transfers out to your other accounts are stored under their own category ("Sent to another account") and count as neither income nor expense. |
 | 📈 **Charts** | Spending and savings for the last 12 months, and spending per category compared with the budget. |
 | ➕ **Quick entry** | A form to add income and expenses, with your own categories. |
 | 🔁 **Recurring fixed expenses** | Copy last month's fixed expenses into the current month in one click. |
@@ -45,6 +43,7 @@ Your data stays **yours and readable**: it lives in a Google Sheet in your own D
 | ✨ **AI suggestions** *(optional)* | With an Anthropic API key, Claude proposes the category for new merchants. It only receives masked descriptions, and what you approve becomes a rule for next time. Without a key everything works the same with rules and by hand. |
 | 📋 **Movements** | A list per month where you can fix type, class and category (amount, date and description stay untouched), remember the fix as a rule for future statements, and delete. |
 | 🖥️ **As a desktop app** *(Windows)* | A shortcut opens the app in its own window, with the server hidden, and shuts it down when you close it. |
+| 🌐 **English / Spanish** | The interface opens in your browser's language (Spanish if it is Spanish, English otherwise) and you can switch it from the sidebar at any time. Your data is not translated: categories stay as you wrote them. |
 | 🌗 **Light / dark mode** | Follows the system theme or can be switched manually. |
 
 ## How it works
@@ -133,6 +132,7 @@ Every `git push` to `main` updates the deployed app automatically.
 ├── app.py                         # Interface: summary, entry, movements and budget
 ├── sheets.py                      # Reading and writing Google Sheets
 ├── import_ui.py                    # Import tab: review and save
+├── i18n.py                        # English / Spanish texts and language detection
 ├── parser_bg.py                   # Banco General PDF reader (with balance validation)
 ├── classifier.py                   # Learned rules + built-in rules
 ├── llm.py                         # Category suggestions with Claude (optional) and data masking
