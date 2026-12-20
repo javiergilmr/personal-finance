@@ -1,12 +1,12 @@
-"""Sugerencias de categoría con Claude (opcional).
+"""Category suggestions with Claude (optional).
 
-Solo se usa si hay una API key configurada (`anthropic_api_key` en secrets.toml o
-la variable ANTHROPIC_API_KEY). Sin ella, la app funciona igual con reglas y a mano.
+Only used when an API key is configured (`anthropic_api_key` in secrets.toml or the
+ANTHROPIC_API_KEY environment variable). Without it the app works the same, with rules and by hand.
 
-Privacidad: antes de enviar nada, las descripciones se enmascaran (`enmascarar`):
-sin números de cuenta/tarjeta, sin tu nombre y sin nombres de terceros.
-El «aprendizaje» no entrena el modelo: se le muestran tus reglas ya confirmadas
-como ejemplos, y lo que apruebes se guarda como reglas nuevas.
+Privacy: before anything is sent, descriptions are masked (`mask`): no account/card numbers,
+neither the account holder's name nor third-party names.
+The "learning" does not train the model: your already confirmed rules are shown to it as
+examples, and whatever you approve is saved as new rules.
 """
 
 from __future__ import annotations
@@ -15,208 +15,209 @@ import json
 import os
 import re
 
-import clasificador as cl
+import classifier as cl
 
-MODELO_POR_DEFECTO = "claude-opus-5-5"
-LOTE = 60  # comercios por petición
+DEFAULT_MODEL = "claude-opus-5-5"
+BATCH_SIZE = 60  # merchants per request
 
-# Palabras de concepto que se conservan al enmascarar un ACH a una persona
-# («ACH XPRESS A <nombre> RENTA CUARTO»): ayudan a clasificar y no identifican a nadie.
-CONCEPTOS = {
+# Concept words kept when masking an ACH to a person
+# ("ACH XPRESS A <name> RENTA CUARTO"): they help to classify and identify nobody.
+# They are the Spanish words that appear in Banco General statements.
+CONCEPTS = {
     "RENTA", "ALQUILER", "CUARTO", "CUOTA", "PRESTAMO", "ABONO", "PAGO", "COMIDA",
     "ALMUERZO", "CENA", "REGALO", "DEUDA", "MATRICULA", "MENSUALIDAD", "SERVICIO",
 }
 
-RE_NUMEROS = re.compile(r"\d{4}-\d{2}[X\d]{2}-[X\d]{4}-\d{4}|\d{6,}", re.I)
-RE_YAPPY_PERSONA = re.compile(r"^(YAPPY (?:BG|CA) (?:A|DE))\s+(.+)$")
-RE_ACH_PERSONA = re.compile(r"^((?:COMISION POR )?ACH XPRESS A)\s+(.+)$")
+RE_NUMBERS = re.compile(r"\d{4}-\d{2}[X\d]{2}-[X\d]{4}-\d{4}|\d{6,}", re.I)
+RE_YAPPY_PERSON = re.compile(r"^(YAPPY (?:BG|CA) (?:A|DE))\s+(.+)$")
+RE_ACH_PERSON = re.compile(r"^((?:COMISION POR )?ACH XPRESS A)\s+(.+)$")
 
 
-class ErrorIA(Exception):
-    """Fallo esperable al pedir sugerencias; el mensaje es apto para mostrar."""
+class AIError(Exception):
+    """Expected failure when asking for suggestions; the message is fit to show."""
 
 
-def _secreto(nombre: str) -> str:
+def _secret(name: str) -> str:
     try:
         import streamlit as st
 
-        return str(st.secrets.get(nombre, "") or "").strip()
-    except Exception:  # sin secrets.toml
+        return str(st.secrets.get(name, "") or "").strip()
+    except Exception:  # no secrets.toml
         return ""
 
 
 def _api_key() -> str:
-    return _secreto("anthropic_api_key") or os.environ.get("ANTHROPIC_API_KEY", "").strip()
+    return _secret("anthropic_api_key") or os.environ.get("ANTHROPIC_API_KEY", "").strip()
 
 
-def disponible() -> bool:
+def available() -> bool:
     return bool(_api_key())
 
 
-def modelo() -> str:
-    return _secreto("anthropic_model") or MODELO_POR_DEFECTO
+def model() -> str:
+    return _secret("anthropic_model") or DEFAULT_MODEL
 
 
-def enmascarar(descripcion: str, titular: str = "") -> str:
-    """Quita datos personales de una descripción ya normalizada (mayúsculas)."""
-    s = descripcion
-    nombre = re.sub(r"\s+", " ", titular.upper()).strip()
-    if nombre:
-        s = s.replace(nombre, "[TITULAR]")
-    s = RE_NUMEROS.sub("[NUM]", s)
+def mask(description: str, holder: str = "") -> str:
+    """Strip personal data from an already normalized (upper-case) description."""
+    s = description
+    name = re.sub(r"\s+", " ", holder.upper()).strip()
+    if name:
+        s = s.replace(name, "[TITULAR]")
+    s = RE_NUMBERS.sub("[NUM]", s)
 
-    if m := RE_YAPPY_PERSONA.match(s):
-        prefijo, resto = m.groups()
-        if not resto.startswith("[TITULAR]"):
-            persona, _, nota = resto.partition(" POR ")
-            s = f"{prefijo} [PERSONA]" + (f" POR {nota}" if nota else "")
-    elif m := RE_ACH_PERSONA.match(s):
-        prefijo, resto = m.groups()
-        conceptos = [t for t in resto.split() if t in CONCEPTOS]
-        s = " ".join([prefijo, "[PERSONA]", *conceptos])
+    if m := RE_YAPPY_PERSON.match(s):
+        prefix, rest = m.groups()
+        if not rest.startswith("[TITULAR]"):
+            person, _, note = rest.partition(" POR ")
+            s = f"{prefix} [PERSONA]" + (f" POR {note}" if note else "")
+    elif m := RE_ACH_PERSON.match(s):
+        prefix, rest = m.groups()
+        concepts = [t for t in rest.split() if t in CONCEPTS]
+        s = " ".join([prefix, "[PERSONA]", *concepts])
     return s
 
 
-SISTEMA = """\
-Clasificas movimientos de un estado de cuenta bancario de Panamá (USD) para una app de \
-finanzas personales. Recibes comercios agrupados y devuelves, para cada uno, tipo, clase y categoría.
+SYSTEM_PROMPT = """\
+You classify the transactions of a Panamanian bank statement (USD) for a personal finance app. \
+You receive grouped merchants and return, for each one, a type, a cost class and a category.
 
-- tipo: "Gasto", "Ingreso", "Ahorro utilizado" (dinero que entra desde otras cuentas propias para \
-cubrir gastos; solo si el texto lo indica claramente) o "Transferencia" (dinero entre cuentas propias o \
-pago de tu tarjeta; no es ingreso ni gasto).
-- clase: "Fijo" si se repite cada mes con monto parecido (renta, suscripciones, teléfono, gimnasio); \
-"Variable" si cambia; "—" para Ingreso, Ahorro utilizado y Transferencia.
-- categoria: usa preferentemente una de las categorías existentes. Crea una nueva solo si ninguna \
-encaja: nombre corto, en español, en singular o plural como las demás.
-- Los textos pueden traer marcadores de privacidad: [PERSONA] (nombre de una persona), \
-[TITULAR] (el dueño de la cuenta) y [NUM] (número). Con solo el nombre de una persona no hay \
-información suficiente: deja categoria vacía ("") en vez de adivinar.
-- Los montos negativos del banco son salidas y los positivos, entradas. Un abono de un comercio \
-es un reembolso: sigue siendo "Gasto".
-- Si no estás seguro, deja categoria vacía. Una sugerencia equivocada cuesta más que una vacía."""
+- type: "Expense", "Income", "Used savings" (money coming in from the user's other accounts to \
+cover expenses; only if the text clearly says so) or "Transfer" (money between the user's own \
+accounts or payment of their own card; it is neither income nor expense).
+- cost_class: "Fixed" if it repeats every month with a similar amount (rent, subscriptions, \
+phone, gym); "Variable" if it changes; "—" for Income, Used savings and Transfer.
+- category: prefer one of the existing categories. Create a new one only if none fits: a short \
+name, in the same language as the existing categories, singular or plural like the others.
+- The texts may carry privacy markers: [PERSONA] (a person's name), [TITULAR] (the account \
+owner) and [NUM] (a number). With only a person's name there is not enough information: leave \
+category empty ("") instead of guessing.
+- Negative bank amounts are money out and positive ones are money in. A credit from a merchant \
+is a refund: it is still an "Expense".
+- If you are not sure, leave category empty. A wrong suggestion costs more than an empty one."""
 
-ESQUEMA = {
+SCHEMA = {
     "type": "object",
     "properties": {
-        "resultados": {
+        "results": {
             "type": "array",
             "items": {
                 "type": "object",
                 "properties": {
                     "id": {"type": "integer"},
-                    "tipo": {"type": "string", "enum": cl.TIPOS},
-                    "clase": {"type": "string", "enum": cl.CLASES},
-                    "categoria": {"type": "string"},
+                    "type": {"type": "string", "enum": cl.TYPES},
+                    "cost_class": {"type": "string", "enum": cl.CLASSES},
+                    "category": {"type": "string"},
                 },
-                "required": ["id", "tipo", "clase", "categoria"],
+                "required": ["id", "type", "cost_class", "category"],
                 "additionalProperties": False,
             },
         }
     },
-    "required": ["resultados"],
+    "required": ["results"],
     "additionalProperties": False,
 }
 
 
-RE_SOLO_PERSONA = re.compile(r"^(?:YAPPY (?:BG|CA) (?:A|DE)|(?:COMISION POR )?ACH XPRESS A) \[PERSONA\]$")
+RE_PERSON_ONLY = re.compile(r"^(?:YAPPY (?:BG|CA) (?:A|DE)|(?:COMISION POR )?ACH XPRESS A) \[PERSONA\]$")
 
 
-def enviables(grupos: list[dict], titular: str) -> list[dict]:
-    """Grupos que vale la pena enviar: se omiten los que, ya enmascarados, solo dicen
-    «transferencia a [PERSONA]» (no hay nada que la IA pueda saber; los clasificas tú)."""
-    return [g for g in grupos if not RE_SOLO_PERSONA.match(enmascarar(g["patron"], titular))]
+def sendable(groups: list[dict], holder: str) -> list[dict]:
+    """Groups worth sending: those that, once masked, only say "transfer to [PERSONA]" are
+    left out (there is nothing the AI could know; you classify those yourself)."""
+    return [g for g in groups if not RE_PERSON_ONLY.match(mask(g["pattern"], holder))]
 
 
-def preparar(grupos: list[dict], titular: str) -> list[dict]:
-    """Lo que se enviará por cada grupo (también se muestra al usuario antes de enviar)."""
+def prepare(groups: list[dict], holder: str) -> list[dict]:
+    """What will be sent for each group (also shown to the user before sending)."""
     return [
         {
             "id": i,
-            "descripcion": enmascarar(g["patron"], titular),
-            "veces": int(g["veces"]),
-            "monto_total": round(float(g["total"]), 2),
+            "description": mask(g["pattern"], holder),
+            "times": int(g["times"]),
+            "total_amount": round(float(g["total"]), 2),
         }
-        for i, g in enumerate(grupos)
+        for i, g in enumerate(groups)
     ]
 
 
-def _ejemplos(reglas: list[dict], titular: str, limite: int = 120) -> list[dict]:
+def _examples(rules: list[dict], holder: str, limit: int = 120) -> list[dict]:
     return [
-        {"descripcion": enmascarar(r["patron"].upper(), titular), "tipo": r["tipo"],
-         "clase": r["clase"], "categoria": r["categoria"]}
-        for r in reglas[:limite]
+        {"description": mask(r["pattern"].upper(), holder), "type": r["type"],
+         "cost_class": r["cost_class"], "category": r["category"]}
+        for r in rules[:limit]
     ]
 
 
-def sugerir(
-    grupos: list[dict],
-    titular: str,
-    categorias: list[str],
-    reglas: list[dict],
-    cliente=None,
+def suggest(
+    groups: list[dict],
+    holder: str,
+    categories: list[str],
+    rules: list[dict],
+    client=None,
 ) -> dict[str, dict]:
-    """Devuelve {patron: {tipo, clase, categoria}} para los grupos que la IA supo clasificar.
+    """Return {pattern: {type, cost_class, category}} for the groups the AI could classify.
 
-    `grupos`: dicts con patron, veces, total. Los vacíos o dudosos se omiten.
+    `groups`: dicts with pattern, times, total. Empty or doubtful ones are left out.
     """
     import anthropic
 
-    if cliente is None:
+    if client is None:
         key = _api_key()
         if not key:
-            raise ErrorIA("No hay API key de Anthropic configurada.")
-        cliente = anthropic.Anthropic(api_key=key)
+            raise AIError("No hay API key de Anthropic configurada.")
+        client = anthropic.Anthropic(api_key=key)
 
-    contexto = {
-        "categorias_existentes": sorted(categorias),
-        "ejemplos_confirmados_por_el_usuario": _ejemplos(reglas, titular),
+    context = {
+        "existing_categories": sorted(categories),
+        "examples_confirmed_by_the_user": _examples(rules, holder),
     }
-    sugerencias: dict[str, dict] = {}
-    grupos = enviables(grupos, titular)
-    if not grupos:
-        return sugerencias
+    suggestions: dict[str, dict] = {}
+    groups = sendable(groups, holder)
+    if not groups:
+        return suggestions
     try:
-        for ini in range(0, len(grupos), LOTE):
-            lote = grupos[ini:ini + LOTE]
-            entrada = preparar(lote, titular)
-            respuesta = cliente.messages.create(
-                model=modelo(),
+        for start in range(0, len(groups), BATCH_SIZE):
+            batch = groups[start:start + BATCH_SIZE]
+            payload = prepare(batch, holder)
+            response = client.messages.create(
+                model=model(),
                 max_tokens=8000,
-                system=SISTEMA,
-                output_config={"effort": "low", "format": {"type": "json_schema", "schema": ESQUEMA}},
+                system=SYSTEM_PROMPT,
+                output_config={"effort": "low", "format": {"type": "json_schema", "schema": SCHEMA}},
                 messages=[{"role": "user", "content": (
-                    "Contexto:\n" + json.dumps(contexto, ensure_ascii=False)
-                    + "\n\nClasifica estos comercios:\n" + json.dumps(entrada, ensure_ascii=False)
+                    "Context:\n" + json.dumps(context, ensure_ascii=False)
+                    + "\n\nClassify these merchants:\n" + json.dumps(payload, ensure_ascii=False)
                 )}],
             )
-            if respuesta.stop_reason == "refusal":
-                raise ErrorIA("El modelo se negó a responder. Clasifica estos comercios a mano.")
-            if respuesta.stop_reason == "max_tokens":
-                raise ErrorIA("La respuesta se cortó. Inténtalo con menos movimientos.")
-            texto = next((b.text for b in respuesta.content if b.type == "text"), "")
+            if response.stop_reason == "refusal":
+                raise AIError("El modelo se negó a responder. Clasifica estos comercios a mano.")
+            if response.stop_reason == "max_tokens":
+                raise AIError("La respuesta se cortó. Inténtalo con menos movimientos.")
+            text = next((b.text for b in response.content if b.type == "text"), "")
             try:
-                resultados = json.loads(texto)["resultados"]
+                results = json.loads(text)["results"]
             except (ValueError, KeyError) as e:
-                raise ErrorIA("La respuesta de la IA no tuvo el formato esperado.") from e
-            for r in resultados:
-                if not isinstance(r.get("id"), int) or not 0 <= r["id"] < len(lote):
+                raise AIError("La respuesta de la IA no tuvo el formato esperado.") from e
+            for r in results:
+                if not isinstance(r.get("id"), int) or not 0 <= r["id"] < len(batch):
                     continue
-                categoria = str(r.get("categoria", "")).strip()
-                if not categoria or len(categoria) > 40 or r.get("tipo") not in cl.TIPOS:
+                category = str(r.get("category", "")).strip()
+                if not category or len(category) > 40 or r.get("type") not in cl.TYPES:
                     continue
-                if r["tipo"] == "Gasto":
-                    clase = r.get("clase") if r.get("clase") in ("Fijo", "Variable") else "Variable"
+                if r["type"] == cl.EXPENSE:
+                    cost_class = r.get("cost_class") if r.get("cost_class") in (cl.FIXED, cl.VARIABLE) else cl.VARIABLE
                 else:
-                    clase = "—"
-                sugerencias[lote[r["id"]]["patron"]] = {
-                    "tipo": r["tipo"], "clase": clase, "categoria": categoria,
+                    cost_class = cl.NO_CLASS
+                suggestions[batch[r["id"]]["pattern"]] = {
+                    "type": r["type"], "cost_class": cost_class, "category": category,
                 }
     except anthropic.AuthenticationError as e:
-        raise ErrorIA("La API key de Anthropic no es válida.") from e
+        raise AIError("La API key de Anthropic no es válida.") from e
     except anthropic.RateLimitError as e:
-        raise ErrorIA("Límite de uso de la API alcanzado. Inténtalo en unos minutos.") from e
+        raise AIError("Límite de uso de la API alcanzado. Inténtalo en unos minutos.") from e
     except anthropic.APIStatusError as e:
-        raise ErrorIA(f"Error de la API de Anthropic ({e.status_code}): {e.message}") from e
+        raise AIError(f"Error de la API de Anthropic ({e.status_code}): {e.message}") from e
     except anthropic.APIConnectionError as e:
-        raise ErrorIA("No se pudo conectar con la API de Anthropic. Revisa tu conexión.") from e
-    return sugerencias
+        raise AIError("No se pudo conectar con la API de Anthropic. Revisa tu conexión.") from e
+    return suggestions
