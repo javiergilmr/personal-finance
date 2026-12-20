@@ -1,0 +1,31 @@
+name: Auto PR to dev
+
+on:
+  push:
+    branches-ignore:
+      - main
+      - dev
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  open-pr-to-dev:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Open a PR to dev (if there is none open)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          BRANCH: ${{ github.ref_name }}
+        run: |
+          open_prs=$(gh pr list --repo "$REPO" --head "$BRANCH" --base dev --state open --json number --jq 'length')
+          if [ "$open_prs" != "0" ]; then
+            echo "A PR from $BRANCH to dev is already open; the push was added to it."
+            exit 0
+          fi
+          gh pr create --repo "$REPO" --head "$BRANCH" --base dev \
+            --title "$BRANCH -> dev" \
+            --body "PR opened automatically when pushing branch $BRANCH." \
+            || echo "No PR was created (the branch may have no changes compared to dev)."
