@@ -13,7 +13,9 @@ import ctypes
 import os
 import subprocess
 import sys
+import threading
 import time
+import traceback
 import urllib.request
 from pathlib import Path
 
@@ -48,6 +50,26 @@ def start_server() -> subprocess.Popen:
     )
 
 
+def log(text: str) -> None:
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    with (DATA_DIR / "desktop.log").open("a", encoding="utf-8") as f:
+        f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {text}\n")
+
+
+def already_running() -> bool:
+    """One window at a time: a second launch just brings the first one to the front."""
+    kernel32 = ctypes.windll.kernel32
+    kernel32.CreateMutexW(None, False, "PersonalFinanceDesktopWindow")
+    if kernel32.GetLastError() != 183:  # ERROR_ALREADY_EXISTS
+        return False
+    user32 = ctypes.windll.user32
+    hwnd = user32.FindWindowW(None, TITLE)
+    if hwnd:
+        user32.ShowWindow(hwnd, 9)  # SW_RESTORE
+        user32.SetForegroundWindow(hwnd)
+    return True
+
+
 def set_window_icon() -> None:
     """Best effort: show assets/icon.ico in the title bar and the taskbar."""
     try:
@@ -69,6 +91,8 @@ def set_window_icon() -> None:
 
 
 def main() -> int:
+    if already_running():
+        return 0
     server = None if is_up() else start_server()
     try:
         if server is not None:
@@ -82,8 +106,21 @@ def main() -> int:
             ctypes.windll.user32.MessageBoxW(
                 None, f"The app could not start. Check {LOG}", TITLE, 0x10)
             return 1
-        webview.create_window(TITLE, URL, width=1400, height=900, min_size=(900, 600))
-        webview.start(set_window_icon, storage_path=str(DATA_DIR / "webview"), private_mode=False)
+        window = webview.create_window(TITLE, URL, width=1400, height=900, min_size=(900, 600))
+        loaded = threading.Event()
+        window.events.loaded += loaded.set
+
+        def watchdog() -> None:
+            # If the web component fails to start the window would stay invisible forever.
+            if not loaded.wait(40):
+                log("The window did not load the app in 40 s")
+                ctypes.windll.user32.MessageBoxW(
+                    None, f"The window could not start. Check {DATA_DIR / 'desktop.log'}", TITLE, 0x10)
+                window.destroy()
+
+        # Private mode: each launch gets its own temporary web profile, so two launches (or a
+        # leftover process) can never lock each other. Nothing needed is stored in the browser.
+        webview.start(lambda: (set_window_icon(), watchdog()))
     finally:
         if server is not None:
             subprocess.run(["taskkill", "/PID", str(server.pid), "/T", "/F"],
@@ -92,4 +129,9 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    except Exception:  # pythonw has no console: keep the error somewhere visible
+        log(traceback.format_exc())
+        ctypes.windll.user32.MessageBoxW(None, f"Error. See {DATA_DIR / 'desktop.log'}", TITLE, 0x10)
+        sys.exit(1)
