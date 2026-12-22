@@ -130,6 +130,10 @@ background:radial-gradient(260px circle at var(--pf-mx,50%) var(--pf-my,50%),rgb
 .pf-tile{{padding:18px 22px;display:flex;flex-direction:column;gap:6px;justify-content:center}}
 .pf-label{{font-size:13px;font-weight:600;color:var(--pf-muted);display:flex;gap:6px;align-items:center}}
 .pf-num{{white-space:nowrap;font-size:28px;font-weight:800;letter-spacing:-.02em;font-variant-numeric:tabular-nums;line-height:1.15}}
+.pf-tile{{container-type:inline-size}}
+.pf-big .pf-num{{font-size:clamp(28px,12cqw,40px)}}
+.pf-hero .pf-num{{font-size:clamp(24px,9.5cqw,40px)}}
+.pf-big .pf-label{{font-size:14px}}
 .pf-sub{{font-size:12.5px;color:var(--pf-muted)}}
 .pf-bar{{height:10px;border-radius:99px;background:var(--pf-faint);overflow:hidden}}
 .pf-bar>i{{display:block;height:100%;border-radius:99px}}
@@ -144,9 +148,10 @@ def _help(text: str) -> str:
     return f'<span class="pf-help" title="{escape(text, quote=True)}">?</span>' if text else ""
 
 
-def _tile(label: str, value: str, sub: str = "", help_text: str = "") -> str:
+def _tile(label: str, value: str, sub: str = "", help_text: str = "", big: bool = False) -> str:
     sub_html = f'<div class="pf-sub">{escape(sub)}</div>' if sub else ""
-    return (f'<div class="pf-glass pf-span2 pf-tile"><div class="pf-label">{escape(label)}{_help(help_text)}</div>'
+    return (f'<div class="pf-glass pf-span2 pf-tile{" pf-big" if big else ""}">'
+            f'<div class="pf-label">{escape(label)}{_help(help_text)}</div>'
             f'<div class="pf-num">{escape(value)}</div>{sub_html}</div>')
 
 
@@ -174,14 +179,13 @@ def totals(name: str, *, income: str, used_savings: str, expenses: str, fixed: s
              "or count transfers between your accounts.")
     return (
         '<div class="pf-grid">'
-        f'<div class="pf-glass pf-span2 pf-tile" style="{hero_bg};flex-direction:row;align-items:center;justify-content:space-between;gap:12px">'
-        f'<div style="display:flex;flex-direction:column;gap:6px;min-width:0"><div class="pf-label">{escape(t("Savings"))}</div>'
-        f'<div class="pf-num" style="font-size:32px">{escape(savings)}</div>'
-        f'<div class="pf-sub" style="max-width:190px;line-height:1.4">{escape(note)}</div></div>{ring}</div>'
-        + _tile(t("Income"), income)
+        f'<div class="pf-glass pf-span2 pf-tile pf-hero" style="{hero_bg};flex-direction:row;align-items:center;justify-content:space-between;gap:12px">'
+        f'<div style="display:flex;flex-direction:column;gap:6px;min-width:0"><div class="pf-label">{escape(t("Savings"))}{_help(note)}</div>'
+        f'<div class="pf-num">{escape(savings)}</div></div>{ring}</div>'
+        + _tile(t("Income"), income, big=True)
         + _tile(t("Used savings"), used_savings, help_text=t(
             "Money you moved from your other accounts to the main one (for big purchases). "
-            "It does not count as income or change the month's Savings."))
+            "It does not count as income or change the month's Savings."), big=True)
         + _tile(t("Total expenses"), expenses)
         + _tile(t("Fixed expenses"), fixed)
         + _tile(t("Variable expenses"), variable)
