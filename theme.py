@@ -118,6 +118,13 @@ hr{{border-color:var(--pf-faint)!important}}
 /* cards drawn by theme.py */
 .pf-glass{{background:var(--pf-glass);border:1px solid var(--pf-border);border-radius:24px;box-shadow:var(--pf-shadow);
 -webkit-backdrop-filter:blur(26px) saturate(150%);backdrop-filter:blur(26px) saturate(150%);color:var(--pf-text)}}
+.pf-glass{{position:relative;transform:perspective(900px) rotateX(var(--pf-rx,0deg)) rotateY(var(--pf-ry,0deg)) translateY(var(--pf-lift,0px));
+transition:transform .35s cubic-bezier(.2,.8,.2,1),box-shadow .35s ease;will-change:transform}}
+.pf-glass.pf-live{{transition:transform .08s linear,box-shadow .35s ease}}
+.pf-glass::after{{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;opacity:0;transition:opacity .35s ease;
+background:radial-gradient(260px circle at var(--pf-mx,50%) var(--pf-my,50%),rgba(255,255,255,.16),transparent 65%)}}
+.pf-glass.pf-live::after{{opacity:1}}
+@media (prefers-reduced-motion:reduce){{.pf-glass{{transform:none!important;transition:none}}.pf-glass::after{{display:none}}}}
 .pf-grid{{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:16px;margin:6px 0 16px}}
 .pf-span2{{grid-column:span 2}}
 .pf-tile{{padding:18px 22px;display:flex;flex-direction:column;gap:6px;justify-content:center}}
@@ -342,3 +349,39 @@ def goal_cards(name: str, goals: list[dict], money, month_label) -> str:
 def pd_period(text: str):
     import pandas as pd
     return pd.Period(text[:7], "M")
+
+
+# Gentle 3D tilt that follows the mouse over the cards. Runs once per page (the guard keeps reruns from stacking listeners).
+MOTION_JS = """
+(function () {
+  const w = window.parent && window.parent !== window ? window.parent : window;
+  if (w.__pfMotion) return;
+  w.__pfMotion = true;
+  const doc = w.document;
+  if (w.matchMedia('(prefers-reduced-motion: reduce)').matches || !w.matchMedia('(hover: hover)').matches) return;
+  const MAX = 4;   // degrees at most
+  let card = null, frame = 0, ev = null;
+  function reset(c) { c.classList.remove('pf-live'); c.style.setProperty('--pf-rx', '0deg'); c.style.setProperty('--pf-ry', '0deg'); c.style.setProperty('--pf-lift', '0px'); }
+  function apply() {
+    frame = 0;
+    if (!card || !ev) return;
+    const r = card.getBoundingClientRect();
+    const x = (ev.clientX - r.left) / r.width, y = (ev.clientY - r.top) / r.height;
+    const k = Math.min(1, 320 / Math.max(r.width, r.height));   // big cards tilt less
+    card.style.setProperty('--pf-ry', ((x - 0.5) * 2 * MAX * k).toFixed(2) + 'deg');
+    card.style.setProperty('--pf-rx', ((0.5 - y) * 2 * MAX * k).toFixed(2) + 'deg');
+    card.style.setProperty('--pf-lift', '-3px');
+    card.style.setProperty('--pf-mx', (x * 100).toFixed(1) + '%');
+    card.style.setProperty('--pf-my', (y * 100).toFixed(1) + '%');
+    card.classList.add('pf-live');
+  }
+  doc.addEventListener('pointermove', function (e) {
+    const c = e.target.closest ? e.target.closest('.pf-glass') : null;
+    if (c !== card) { if (card) reset(card); card = c; }
+    if (!card) return;
+    ev = e;
+    if (!frame) frame = w.requestAnimationFrame(apply);
+  }, { passive: true });
+  doc.addEventListener('pointerleave', function () { if (card) { reset(card); card = null; } }, true);
+})();
+"""
