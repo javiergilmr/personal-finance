@@ -152,7 +152,7 @@ def _ring(share: float, name: str) -> str:
         f'stroke="{p["faint"]}" stroke-width="11"/><circle cx="58" cy="58" r="{r}" fill="none" stroke="{p["sav"]}" stroke-width="11" '
         f'stroke-linecap="round" stroke-dasharray="{c * share:.1f} {c:.1f}" transform="rotate(-90 58 58)"/>'
         f'<text x="58" y="57" text-anchor="middle" font-size="23" font-weight="800" fill="{p["text"]}">{share:.0%}</text>'
-        f'<text x="58" y="74" text-anchor="middle" font-size="10.5" fill="{p["muted"]}">{escape(t("of income"))}</text></svg>'
+        f'<text x="58" y="74" text-anchor="middle" font-size="{10.5 if len(t("of income")) < 10 else 8.5}" fill="{p["muted"]}">{escape(t("of income"))}</text></svg>'
     )
 
 
