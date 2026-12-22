@@ -237,7 +237,6 @@ STRINGS: dict[str, dict[str, str]] = {
         "Total expenses": "Gastos totales",
         "Fixed expenses": "Gastos fijos",
         "Variable expenses": "Gastos variables",
-        "{rate} of income": "{rate} de los ingresos",
         "Savings": "Ahorro",
         "Income − Total expenses of the month. It does not add used savings or count transfers between your accounts.":
             "Ingresos − Gastos totales del mes. No suma los ahorros utilizados ni cuenta las transferencias entre tus cuentas.",
@@ -252,14 +251,7 @@ STRINGS: dict[str, dict[str, str]] = {
         "View table": "Ver tabla",
         "Expenses of the month by category": "Gastos del mes por categoría",
         "No expenses or budget for this month.": "Sin gastos ni presupuesto para este mes.",
-        "✅ Within": "✅ Dentro",
         "Category": "Categoría",
-        "Spent": "Gastado",
-        "Budget": "Presupuesto",
-        "Left": "Restante",
-        "Status": "Estado",
-        "Bar = spent this month · Gray mark = the category's budget":
-            "Barra = gastado este mes · Marca gris = presupuesto de la categoría",
         "Type": "Tipo",
         "Date": "Fecha",
         "You can type a new category.": "Puedes escribir una categoría nueva.",
@@ -313,6 +305,14 @@ STRINGS: dict[str, dict[str, str]] = {
         "🕑 Change history": "🕑 Historial de cambios",
         "Always": "Desde siempre",
         "Since": "Desde",
+        # --- theme.py ---
+        "Theme": "Tema",
+        "Dark": "Oscuro",
+        "Light": "Claro",
+        "of income": "de los ingresos",
+        "Over by {amount}": "Excedido por {amount}",
+        "{amount} left": "Quedan {amount}",
+        "{spent} of {budget}": "{spent} de {budget}",
         # --- import_ui.py ---
         "Done: **{n}** transactions of **{month}** were imported and **{rules}** new rule(s) saved.":
             "Listo: se importaron **{n}** movimientos de **{month}** y se guardaron **{rules}** regla(s) nueva(s).",

@@ -44,7 +44,7 @@ Your data stays **yours and readable**: it lives in a Google Sheet in your own D
 | 📋 **Movements** | A list per month where you can fix type, class and category (amount, date and description stay untouched), remember the fix as a rule for future statements, and delete. |
 | 🖥️ **As a desktop app** *(Windows)* | A shortcut opens the app in its own window, with the server hidden, and shuts it down when you close it. |
 | 🌐 **English / Spanish** | The interface opens in your browser's language (Spanish if it is Spanish, English otherwise) and you can switch it from the sidebar at any time. Your data is not translated: categories stay as you wrote them. |
-| 🌗 **Light / dark mode** | Follows the system theme or can be switched manually. |
+| 🪟 **Glass design, light and dark** | Translucent glass cards over a soft color background, in a dark and a light version. It starts with your system's theme and you can switch it from the sidebar at any time. |
 
 ## How it works
 
@@ -132,6 +132,7 @@ Every `git push` to `main` updates the deployed app automatically.
 ├── app.py                         # Interface: summary, entry, movements and budget
 ├── sheets.py                      # Reading and writing Google Sheets
 ├── import_ui.py                    # Import tab: review and save
+├── theme.py                       # Glass look: palettes, CSS and cards
 ├── i18n.py                        # English / Spanish texts and language detection
 ├── parser_bg.py                   # Banco General PDF reader (with balance validation)
 ├── classifier.py                   # Learned rules + built-in rules

@@ -75,12 +75,20 @@ class AppSmokeTest(unittest.TestCase):
             self.assertEqual([e.value for e in at.exception], [], lang)
             self.assertEqual([t.label for t in at.tabs], tabs)
             self.assertEqual([t.value for t in at.title], [title])
-            self.assertEqual(len(at.metric), 7)
+            self.assertTrue(any("pf-grid" in m.value for m in at.markdown), "totals cards are drawn")
 
     def test_switching_language_in_the_sidebar(self):
         at = self.run_app("en")
         at.sidebar.selectbox(key="lang").select("es").run()
         self.assertEqual([t.value for t in at.title], ["💰 Finanzas personales"])
+
+    def test_both_looks_render(self):
+        for look in ("dark", "light"):
+            at = AppTest.from_file(str(ROOT / "app.py"), default_timeout=60)
+            at.session_state["theme"] = look
+            at.run()
+            self.assertEqual([e.value for e in at.exception], [], look)
+            self.assertTrue(any("--pf-text" in m.value for m in at.markdown))
 
     def test_browser_language_is_the_default(self):
         with mock.patch("i18n.detect_language", return_value="es"):
