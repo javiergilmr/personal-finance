@@ -5,14 +5,39 @@
 ![Python](https://img.shields.io/badge/Python-3.13-3776AB?logo=python&logoColor=white)
 ![Streamlit](https://img.shields.io/badge/Streamlit-1.68+-FF4B4B?logo=streamlit&logoColor=white)
 ![Google Sheets](https://img.shields.io/badge/Data-Google%20Sheets-34A853?logo=googlesheets&logoColor=white)
+![Version](https://img.shields.io/badge/version-1.1-257de0)
 ![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshot-dark.png">
-  <img alt="Monthly summary: income, savings used, spending and savings metrics, a chart of spending and savings per month, and spending per category against the budget" src="docs/screenshot-light.png">
+  <img alt="Monthly summary: savings with its share of income, totals, budget bar, how much you can spend per day, and spending and savings per month" src="docs/screenshot-light.png">
 </picture>
 
 <sub>Screenshot with sample data. It shows in light or dark mode depending on your GitHub theme.</sub>
+
+## What's new in 1.1
+
+- **Glass design** in a dark and a light version, switchable from the sidebar.
+- **Month pace:** how much you can spend per day and where the month will close.
+- **Comparison with earlier months** by category, and **savings goals** with an emergency fund.
+- **Undo an import** with one click.
+- **English and Spanish** interface, and a **native window** (no browser) on Windows.
+
+<details>
+<summary><b>More screenshots</b></summary>
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/goals-dark.png">
+    <img alt="Savings goals: saved so far, progress of each goal, estimated month and what you need per month" src="docs/goals-light.png" width="720">
+  </picture>
+</p>
+
+<p align="center">
+  <img alt="The same summary in Spanish" src="docs/screenshot-es.png" width="720">
+</p>
+
+</details>
 
 ---
 
