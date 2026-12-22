@@ -46,7 +46,7 @@ Your data stays **yours and readable**: it lives in a Google Sheet in your own D
 | 📥 **Bank statement import** | Upload a Banco General (Panama) PDF: it checks that the balances add up, skips what was already imported, learns your categories as rules and lets you review with ✅ before saving. Transfers between your own accounts count as neither income nor expense. For now it only reads **Banco General (Panama)** statements. |
 | ✨ **AI suggestions** *(optional)* | With an Anthropic API key, Claude proposes the category for new merchants. It only receives masked descriptions, and what you approve becomes a rule for next time. Without a key everything works the same with rules and by hand. |
 | 📋 **Movements** | A list per month where you can fix type, class and category (amount, date and description stay untouched), remember the fix as a rule for future statements, and delete. |
-| 🖥️ **As a desktop app** *(Windows)* | A shortcut opens the app in its own window, with the server hidden, and shuts it down when you close it. |
+| 🖥️ **As a desktop app** *(Windows)* | A shortcut opens the app in its own native window (no browser), with the server hidden, and shuts it down when you close it. |
 | 🌐 **English / Spanish** | The interface opens in your browser's language (Spanish if it is Spanish, English otherwise) and you can switch it from the sidebar at any time. Your data is not translated: categories stay as you wrote them. |
 | 🪟 **Glass design, light and dark** | Translucent glass cards over a soft color background, in a dark and a light version. It starts with your system's theme and you can switch it from the sidebar at any time. |
 
@@ -116,7 +116,7 @@ streamlit run app.py
 
 The app opens at <http://localhost:8501>.
 
-**On Windows, as an app:** run `powershell -ExecutionPolicy Bypass -File .\create-shortcut.ps1` once. It creates the "Personal Finance" shortcut on the Desktop and in the Start menu: it opens the app in its own window (Edge or Chrome) and shuts the server down when you close it. Its log is kept in `%LOCALAPPDATA%\PersonalFinance\server.log`.
+**On Windows, as an app:** run `powershell -ExecutionPolicy Bypass -File .\create-shortcut.ps1` once. It creates the "Personal Finance" shortcut on the Desktop and in the Start menu: it opens the app in its own window (no browser involved) and shuts the server down when you close it. This needs one extra package: `pip install -r requirements-desktop.txt`. Its log is kept in `%LOCALAPPDATA%\PersonalFinance\server.log`.
 
 **AI suggestions (optional):** add `anthropic_api_key` (and, if you want, `anthropic_model`) to `secrets.toml`, or set the `ANTHROPIC_API_KEY` environment variable.
 
@@ -143,11 +143,13 @@ Every `git push` to `main` updates the deployed app automatically.
 ├── classifier.py                   # Learned rules + built-in rules
 ├── llm.py                         # Category suggestions with Claude (optional) and data masking
 ├── tests/                         # python -m unittest discover tests
-├── launch.bat                     # Desktop launcher (Windows)
-├── launch-hidden.vbs              # Same, without a console window
+├── desktop.py                     # Desktop launcher: server + native window (Windows)
+├── launch.bat                     # Runs desktop.py showing errors in a console
+├── launch-hidden.vbs              # Runs desktop.py without a console window
 ├── create-shortcut.ps1            # Creates the shortcut and uses assets/icon.ico
 ├── assets/ · docs/                # Icon and README screenshots
 ├── requirements.txt
+├── requirements-desktop.txt       # Only for the desktop window (pywebview)
 └── .streamlit/
     ├── config.toml                # Light and dark themes
     └── secrets.toml.example       # Credentials template
