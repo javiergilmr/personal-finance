@@ -191,7 +191,7 @@ class I18nTest(unittest.TestCase):
         import ast
         root = Path(__file__).resolve().parent.parent
         used = set()
-        for name in ("app.py", "import_ui.py", "parser_bg.py", "llm.py"):
+        for name in ("app.py", "import_ui.py", "theme.py", "parser_bg.py", "llm.py"):
             for node in ast.walk(ast.parse((root / name).read_text(encoding="utf-8"))):
                 if (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
                         and node.func.id in ("t", "msg")):

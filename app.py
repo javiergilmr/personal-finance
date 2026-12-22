@@ -14,7 +14,9 @@ import streamlit as st
 import classifier as cl
 import i18n
 import import_ui
+import insights
 import sheets
+import theme
 from i18n import t
 
 # Language: the browser's the first time, then whatever the sidebar selector says.
@@ -25,6 +27,15 @@ i18n.set_lang(st.session_state["lang"])
 st.set_page_config(page_title=t("Personal finance"), page_icon="💰", layout="wide")
 st.sidebar.selectbox("Language / Idioma", list(i18n.LANGUAGES), format_func=i18n.LANGUAGES.get, key="lang")
 
+# Look: the system's light/dark the first time, then the sidebar choice (dark or light glass).
+native_theme = getattr(getattr(st.context, "theme", None), "type", None)
+if "theme" not in st.session_state:
+    st.session_state["theme"] = native_theme if native_theme in theme.THEMES else "dark"
+st.sidebar.radio(t("Theme"), theme.THEMES, horizontal=True, key="theme",
+                 format_func=lambda n: t("Dark") if n == "dark" else t("Light"))
+look = st.session_state["theme"]
+st.markdown(f"<style>{theme.css(look, native_theme)}</style>", unsafe_allow_html=True)
+
 
 def money(x: float) -> str:
     return f"-${-x:,.2f}" if x < 0 else f"${x:,.2f}"
@@ -34,9 +45,7 @@ def month_name(period: pd.Period) -> str:
     return f"{i18n.month_short(period.month)} {period.year}"
 
 
-# Medium gray readable in both themes (budget mark, zero line).
-# The series colors come from the active theme (chartCategoricalColors in config.toml).
-NEUTRAL = "#8a8a8a"
+PALETTE = theme.palette(st.session_state.get("theme", "dark"))
 
 
 # ---------------------------------------------------------------------------
@@ -56,6 +65,7 @@ if not sheets.credentials_configured():
 try:
     txns = sheets.read_transactions()
     budget_history = sheets.read_budget()
+    goals = sheets.read_goals()
 except Exception as e:  # wrong credentials, sheet not shared, no internet...
     st.error(t("Could not read the Google Sheet: {error}", error=e))
     st.info(t("Check that you shared the sheet with the service account email (as Editor)."))
@@ -86,6 +96,8 @@ if st.sidebar.button(t("🔄 Reload data")):
     sheets.read_transactions.clear()
     sheets.read_budget.clear()
     sheets.read_rules.clear()
+    sheets.read_goals.clear()
+    sheets.read_imports.clear()
     st.rerun()
 
 imported = txns.loc[txns["key"].astype(str) != "", "date"]  # the ones that come from a PDF
@@ -102,8 +114,8 @@ budget = sheets.budget_for_month(budget_history, month)  # in force in the chose
 total_budget = budget["amount"].sum()
 
 # Changing `default` renews the element: that is how the "View summary" button of Import opens this tab.
-TAB_NAMES = [t("📊 Summary"), t("➕ Add"), t("📥 Import"), t("📋 Transactions"), t("🎯 Budget")]
-tab_summary, tab_add, tab_import, tab_txns, tab_budget = st.tabs(
+TAB_NAMES = [t("📊 Summary"), t("➕ Add"), t("📥 Import"), t("📋 Transactions"), t("🎯 Budget"), t("🏆 Goals")]
+tab_summary, tab_add, tab_import, tab_txns, tab_budget, tab_goals = st.tabs(
     TAB_NAMES,
     default=TAB_NAMES[0] if st.session_state.pop("open_summary", False) else None,
 )
@@ -121,27 +133,25 @@ with tab_summary:
                      date=f"{last_bank_date:%d/%m/%Y}", ago=ago))
     else:
         st.caption(t("🏦 You have not imported any bank statement yet."))
-    c1, c2, c3, c4, c5, c6 = st.columns(6)
-    c1.metric(t("Income"), money(income))
-    c2.metric(t("Used savings"), money(used_savings),
-              help=t("Money you moved from your other accounts to the main one (for big purchases). "
-                     "It does not count as income or change the month's Savings."))
-    c3.metric(t("Total expenses"), money(expenses))
-    c4.metric(t("Fixed expenses"), money(fixed))
-    c5.metric(t("Variable expenses"), money(variable))
-    savings_rate = t("{rate} of income", rate=f"{savings / income:.0%}") if income else None
-    c6.metric(t("Savings"), money(savings), delta=savings_rate, delta_color="off",
-              help=t("Income − Total expenses of the month. It does not add used savings "
-                     "or count transfers between your accounts."))
+    st.markdown(theme.totals(
+        look, income=money(income), used_savings=money(used_savings), expenses=money(expenses),
+        fixed=money(fixed), variable=money(variable), savings=money(savings),
+        savings_share=(savings / income) if income else None,
+    ), unsafe_allow_html=True)
 
     if total_budget:
         used = expenses / total_budget
-        st.progress(
-            min(used, 1.0),
-            text=t("Budget: {spent} of {total} ({pct})", spent=money(expenses), total=money(total_budget),
-                   pct=f"{used:.0%}")
+        st.markdown(theme.budget_bar(
+            look,
+            t("Budget: {spent} of {total} ({pct})", spent=money(expenses), total=money(total_budget), pct=f"{used:.0%}")
             + ("  " + t("⚠️ Exceeded") if used > 1 else ""),
-        )
+            used,
+        ), unsafe_allow_html=True)
+
+    pace = insights.month_pace(month, today, expenses=expenses, fixed=fixed, variable=variable,
+                               total_budget=total_budget)
+    if pace:
+        st.markdown(theme.pace_card(look, pace, money), unsafe_allow_html=True)
 
     # --- Chart: spending and savings per month (last 12 months) ---
     st.markdown("#### " + t("Expenses and savings per month"))
@@ -177,7 +187,7 @@ with tab_summary:
                 color=alt.Color(
                     "series:N",
                     sort=series_order,
-                    scale=alt.Scale(domain=series_order),
+                    scale=alt.Scale(domain=series_order, range=[PALETTE["exp"], PALETTE["sav"]]),
                     legend=alt.Legend(orient="top", title=None),
                 ),
                 tooltip=[
@@ -187,8 +197,8 @@ with tab_summary:
                 ],
             )
         )
-        zero = alt.Chart(pd.DataFrame({"y": [0]})).mark_rule(color=NEUTRAL).encode(y="y:Q")
-        st.altair_chart((bars + zero).properties(height=320), width="stretch")
+        zero = alt.Chart(pd.DataFrame({"y": [0]})).mark_rule(color=PALETTE["grid"]).encode(y="y:Q")
+        st.altair_chart(theme.chart_config((bars + zero).properties(height=320), look), width="stretch")
 
         with st.expander(t("View table")):
             st.dataframe(
@@ -212,47 +222,13 @@ with tab_summary:
     if comp.empty:
         st.caption(t("No expenses or budget for this month."))
     else:
-        comp["left"] = comp["budget"] - comp["spent"]
-        comp["status"] = comp.apply(
-            lambda r: "—" if r["budget"] == 0
-            else (t("⚠️ Exceeded") if r["spent"] > r["budget"] else t("✅ Within")),
-            axis=1,
-        )
         comp = comp.sort_values("spent", ascending=False)
+        st.markdown(theme.category_rows(look, comp.to_dict("records"), money), unsafe_allow_html=True)
 
-        base = alt.Chart(comp).encode(
-            y=alt.Y("category:N", sort=list(comp["category"]), title=None),
-            tooltip=[
-                alt.Tooltip("category:N", title=t("Category")),
-                alt.Tooltip("spent:Q", title=t("Spent"), format="$,.2f"),
-                alt.Tooltip("budget:Q", title=t("Budget"), format="$,.2f"),
-                alt.Tooltip("left:Q", title=t("Left"), format="$,.2f"),
-            ],
-        )
-        spent = base.transform_calculate(series="'spent'").mark_bar(cornerRadiusEnd=4, size=14).encode(
-            x=alt.X("spent:Q", title=None, axis=alt.Axis(format="$,.0f")),
-            color=alt.Color("series:N", legend=None),
-        )
-        cap = base.transform_filter("datum.budget > 0").mark_tick(
-            color=NEUTRAL, thickness=2, size=22
-        ).encode(x="budget:Q")
-        st.altair_chart(
-            (spent + cap).properties(height=max(120, 34 * len(comp))),
-            width="stretch",
-        )
-        st.caption(t("Bar = spent this month · Gray mark = the category's budget"))
-        st.dataframe(
-            comp[["category", "budget", "spent", "left", "status"]],
-            hide_index=True,
-            width="stretch",
-            column_config={
-                "category": t("Category"),
-                "budget": st.column_config.NumberColumn(t("Budget"), format="dollar"),
-                "spent": st.column_config.NumberColumn(t("Spent"), format="dollar"),
-                "left": st.column_config.NumberColumn(t("Left"), format="dollar"),
-                "status": t("Status"),
-            },
-        )
+    trends = insights.category_trends(txns, month)
+    if trends:
+        st.markdown("#### " + t("Compared with previous months"))
+        st.markdown(theme.trend_rows(look, trends, money, in_progress=month == current_month), unsafe_allow_html=True)
 
 # ---------------------------------------------------------------------------
 # Add entry
@@ -326,6 +302,7 @@ with tab_import:
         sorted(set(i18n.expense_categories()) | set(i18n.income_categories()) | set(budget_history["category"])),
         money,
         month_name,
+        list(goals["name"]),
     )
 
 # ---------------------------------------------------------------------------
@@ -462,3 +439,54 @@ with tab_budget:
                     "amount": st.column_config.NumberColumn(t("Amount"), format="dollar"),
                 },
             )
+
+# ---------------------------------------------------------------------------
+# Savings goals
+# ---------------------------------------------------------------------------
+with tab_goals:
+    st.subheader(t("Savings goals"))
+    st.caption(t("A deposit counts when its category is the goal's name (type Transfer): choose it when you "
+                 "import a statement or edit a transaction. A withdrawal uses type Used savings with the goal as "
+                 "category. Use a name that no expense category has."))
+    progress = [insights.goal_progress(g, txns, today) for g in goals.to_dict("records")]
+    if progress:
+        st.markdown(theme.goals_summary(
+            look,
+            saved=money(sum(g["saved"] for g in progress)),
+            target=money(sum(g["target"] for g in progress)),
+            this_month=money(insights.saved_in_month(txns, list(goals["name"]), month)),
+        ), unsafe_allow_html=True)
+        st.markdown(theme.goal_cards(look, progress, money, month_name), unsafe_allow_html=True)
+    else:
+        st.info(t("You have no goals yet. Add the first one in the table below."))
+
+    st.markdown("#### " + t("Edit goals"))
+    goals_round = st.session_state.get("goals_edit_n", 0)
+    table = goals.copy()
+    table["deadline"] = table["deadline"].map(lambda d: pd.to_datetime(d).date() if d else None)
+    edited_goals = st.data_editor(
+        table, key=f"goals_{goals_round}", num_rows="dynamic", hide_index=True, width="stretch",
+        column_config={
+            "name": st.column_config.TextColumn(t("Goal"), required=True),
+            "target": st.column_config.NumberColumn(t("Target"), min_value=0, format="dollar"),
+            "saved_before": st.column_config.NumberColumn(
+                t("Already saved"), min_value=0, format="dollar",
+                help=t("What you had saved before using the app. Deposits made from now on are added to it.")),
+            "deadline": st.column_config.DateColumn(t("Deadline (optional)"), format="DD/MM/YYYY"),
+            "emergency": st.column_config.CheckboxColumn(
+                t("Emergency fund"), help=t("Shows how many months of your expenses it covers.")),
+        },
+    )
+    if st.button(t("Save goals"), type="primary"):
+        names = [str(n).strip() for n in edited_goals["name"].dropna() if str(n).strip()]
+        expense_names = set(txns.loc[txns["type"] == cl.EXPENSE, "category"]) | set(budget_history["category"])
+        if len(set(names)) != len(names):
+            st.error(t("Two goals have the same name."))
+        elif set(names) & expense_names:
+            st.error(t("These names are already expense categories: {names}. Choose another name.",
+                       names=", ".join(sorted(set(names) & expense_names))))
+        else:
+            n = sheets.save_goals(edited_goals)
+            st.session_state["goals_edit_n"] = goals_round + 1
+            st.toast(t("{n} goal(s) saved ✅", n=n))
+            st.rerun()
