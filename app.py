@@ -72,6 +72,14 @@ except Exception as e:  # wrong credentials, sheet not shared, no internet...
     st.info(t("Check that you shared the sheet with the service account email (as Editor)."))
     st.stop()
 
+try:
+    if not st.session_state.get("trash_purged"):  # once per visit: deleted months expire after 30 days
+        sheets.purge_trash()
+        st.session_state["trash_purged"] = True
+    trash = sheets.read_trash()
+except Exception:  # the trash is a convenience; it must never keep the app from opening
+    trash = pd.DataFrame(columns=sheets.TRASH_COLS)
+
 txns["month"] = txns["date"].dt.to_period("M")
 today = date.today()
 current_month = pd.Period(today, "M")
@@ -99,6 +107,7 @@ if st.sidebar.button(t("🔄 Reload data")):
     sheets.read_rules.clear()
     sheets.read_goals.clear()
     sheets.read_imports.clear()
+    sheets.read_trash.clear()
     st.rerun()
 
 imported = txns.loc[txns["key"].astype(str) != "", "date"]  # the ones that come from a PDF
@@ -389,6 +398,48 @@ with tab_txns:
             if st.button(t("Delete"), type="secondary"):
                 sheets.delete_transaction(chosen)
                 st.toast(t("Transaction deleted"))
+                st.rerun()
+
+    # --- Delete a whole month (with a copy that can be restored) and the trash ---
+    month_label = f"{i18n.month_long(month.month)} {month.year}"
+    with st.expander(t("⚠️ Danger zone: delete the whole month")):
+        if month_txns.empty:
+            st.caption(t("There is nothing to delete in this month."))
+        else:
+            st.warning(t(
+                "This removes **all {n} transactions of {month}** (income {income}, expenses {expenses}). "
+                "Budget and learned rules stay. Savings goals count their deposits from the transactions, "
+                "so their progress will drop if this month had deposits.",
+                n=len(month_txns), month=month_label, income=money(income), expenses=money(expenses)))
+            st.caption(t("A copy is kept for {days} days so you can restore it (see “Recently deleted months” below). "
+                         "After that it is erased for good.", days=sheets.TRASH_DAYS))
+            round_ = st.session_state.get("del_month_n", 0)
+            understood = st.checkbox(t("I understand that these transactions will be deleted"),
+                                     key=f"del_ok_{month}_{round_}")
+            typed = st.text_input(t("To confirm, type **{month}**", month=month_label), key=f"del_text_{month}_{round_}")
+            ready = understood and typed.strip().casefold() == month_label.casefold()
+            if st.button(t("Delete the whole month"), type="primary", disabled=not ready, key=f"del_btn_{month}_{round_}"):
+                removed = sheets.delete_month(month)
+                st.session_state["del_month_n"] = round_ + 1
+                st.toast(t("{n} transactions moved to the trash ✅", n=removed))
+                st.rerun()
+
+    batches = sheets.trash_batches(trash)
+    with st.expander(t("♻️ Recently deleted months ({n})", n=len(batches))):
+        if batches.empty:
+            st.caption(t("Nothing here. A deleted month can be restored for {days} days.", days=sheets.TRASH_DAYS))
+        for b in batches.itertuples():
+            left = max((b.expires_at - pd.Timestamp.now()).days, 0)
+            c1, c2 = st.columns([4, 1], vertical_alignment="center")
+            c1.markdown(t("**{month}** · {n} transactions · deleted on {date} · expires in {left} day(s)",
+                          month=month_name(pd.Period(b.month)), n=b.count, date=f"{b.deleted_at:%d/%m/%Y}", left=left))
+            if c2.button(t("Restore"), key=f"restore_{b.batch_id}"):
+                restored, skipped = sheets.restore_batch(b.batch_id)
+                st.session_state["go_to_month"] = pd.Period(b.month)
+                if skipped:
+                    st.toast(t("{n} restored ✅ · {skipped} skipped because they already exist", n=restored, skipped=skipped))
+                else:
+                    st.toast(t("{n} restored ✅", n=restored))
                 st.rerun()
 
 # ---------------------------------------------------------------------------
