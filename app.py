@@ -35,6 +35,7 @@ st.sidebar.radio(t("Theme"), theme.THEMES, horizontal=True, key="theme",
                  format_func=lambda n: t("Dark") if n == "dark" else t("Light"))
 look = st.session_state["theme"]
 st.markdown(f"<style>{theme.css(look, native_theme)}</style>", unsafe_allow_html=True)
+st.html(f"<script>{theme.MOTION_JS}</script>", unsafe_allow_javascript=True)
 
 
 def money(x: float) -> str:
