@@ -225,3 +225,120 @@ def chart_config(chart, name: str):
             .configure_axis(labelColor=p["muted"], gridColor=p["grid"], domainColor=p["grid"], tickColor=p["grid"], labelFontSize=11)
             .configure_legend(labelColor=p["muted"], labelFontSize=12)
             .configure_view(stroke=None))
+
+
+# ---------------------------------------------------------------------------
+# Insights and goals
+# ---------------------------------------------------------------------------
+def _chip(text: str, color: str) -> str:
+    return f'<span class="pf-chip" style="color:{color}">{escape(text)}</span>'
+
+
+def pace_card(name: str, pace: dict, money) -> str:
+    """How the month in progress is going: daily allowance and projected close."""
+    p = palette(name)
+    if pace["has_budget"]:
+        if pace["remaining"] <= 0:
+            allowance = (t("You are already {amount} over the budget.", amount=money(-pace["remaining"])), p["bad"])
+        elif pace["days_left"] == 1:
+            allowance = (t("You have {amount} left for today.", amount=money(pace["remaining"])), p["text"])
+        else:
+            allowance = (t("You can spend {amount} per day for the remaining {n} days.",
+                           amount=money(pace["daily_allowance"]), n=pace["days_left"]), p["text"])
+        big = money(pace["daily_allowance"]) if pace["remaining"] > 0 else money(0)
+    else:
+        allowance = (t("Set a budget to see how much you can spend per day."), p["muted"])
+        big = "—"
+    diff = pace["projected_vs_budget"]
+    chip = ""
+    if diff is not None:
+        chip = (_chip(t("{amount} over the budget", amount=money(diff)), p["bad"]) if diff > 0
+                else _chip(t("{amount} under the budget", amount=money(-diff)), p["ok"]))
+    return (
+        '<div class="pf-glass" style="padding:20px 24px;display:flex;flex-wrap:wrap;gap:24px 40px;align-items:center;margin-bottom:8px">'
+        f'<div style="display:flex;flex-direction:column;gap:4px;min-width:190px"><div class="pf-label">{escape(t("Per day until the end of the month"))}</div>'
+        f'<div class="pf-num" style="font-size:34px">{escape(big)}</div></div>'
+        f'<div style="flex:1 1 260px;display:flex;flex-direction:column;gap:8px">'
+        f'<div style="font-weight:600;color:{allowance[1]}">{escape(allowance[0])}</div>'
+        f'<div class="pf-sub" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">'
+        f'{escape(t("At this pace you will close the month at {projected}.", projected=money(pace["projected"])))} {chip}</div></div></div>'
+    )
+
+
+def trend_rows(name: str, trends: dict, money, in_progress: bool = False, limit: int = 6) -> str:
+    """Change of each category against the average of the previous months."""
+    p = palette(name)
+    delta = trends["savings_delta"]
+    if abs(delta) >= 1:
+        text = (t("{amount} more savings than your average", amount=money(delta)) if delta > 0
+                else t("{amount} less savings than your average", amount=money(-delta)))
+        head = _chip(text, p["ok"] if delta > 0 else p["bad"])
+    else:
+        head = ""
+    note = f'<div class="pf-sub">{escape(t("The month is still in progress, so the comparison is partial."))}</div>' if in_progress else ""
+    out = []
+    for r in [r for r in trends["rows"] if abs(r["delta"]) >= 1][:limit]:
+        up = r["delta"] > 0
+        color = p["bad"] if up else p["ok"]
+        pct = t("New") if r["pct"] is None else f'{"+" if up else "−"}{abs(r["pct"]):.0%}'
+        arrow = "▲" if up else "▼"
+        out.append(
+            '<div style="display:flex;justify-content:space-between;align-items:baseline;gap:10px;flex-wrap:wrap">'
+            f'<span style="font-weight:600">{escape(str(r["category"]))}</span>'
+            f'<span style="display:flex;gap:10px;align-items:center"><span class="pf-sub" style="font-variant-numeric:tabular-nums">'
+            f'{escape(t("{now} vs {average} average", now=money(r["current"]), average=money(r["average"])))}</span>'
+            f'{_chip(f"{arrow} {pct}", color)}</span></div>'
+        )
+    if not out:
+        out = [f'<div class="pf-sub">{escape(t("No category changed noticeably."))}</div>']
+    title = t("Compared with the average of the previous {n} month(s)", n=trends["months"])
+    return ('<div class="pf-glass" style="padding:22px 24px;display:flex;flex-direction:column;gap:14px">'
+            f'<div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:center"><div style="font-weight:700">{escape(title)}</div>{head}</div>'
+            f'{note}{"".join(out)}</div>')
+
+
+def goals_summary(name: str, *, saved: str, target: str, this_month: str) -> str:
+    return ('<div class="pf-grid">' + _tile(t("Saved so far"), saved) + _tile(t("Total target"), target)
+            + _tile(t("Saved this month"), this_month) + "</div>")
+
+
+def goal_cards(name: str, goals: list[dict], money, month_label) -> str:
+    """One card per goal. `month_label(period)` formats a pandas Period."""
+    p = palette(name)
+    cards = []
+    for g in goals:
+        share = g["share"]
+        width = 0 if share is None else max(0, min(share, 1)) * 100
+        done = g["target"] > 0 and g["remaining"] == 0
+        chip = (_chip(t("Goal reached"), p["ok"]) if done
+                else _chip(f"{share:.0%}", p["exp"]) if share is not None else "")
+        lines = []
+        if g["target"] and not done:
+            lines.append(t("{amount} to go", amount=money(g["remaining"])))
+            if g["eta"] is not None:
+                lines.append(t("At your current pace ({pace} a month) you will reach it in {month}.",
+                               pace=money(g["monthly_pace"]), month=month_label(g["eta"])))
+            else:
+                lines.append(t("No deposits in the last 3 months, so there is no estimated date."))
+            if g["needed_per_month"] is not None:
+                lines.append(t("To reach it by {month} you need {amount} a month.",
+                               month=month_label(pd_period(g["deadline"])), amount=money(g["needed_per_month"])))
+        if g["coverage_months"] is not None:
+            lines.append(t("Covers {months} months of your expenses.", months=f'{g["coverage_months"]:.1f}'))
+        figures = (t("{saved} of {target}", saved=money(g["saved"]), target=money(g["target"]))
+                   if g["target"] else money(g["saved"]))
+        details = "".join(f'<div class="pf-sub">{escape(x)}</div>' for x in lines)
+        cards.append(
+            '<div class="pf-glass" style="padding:20px 24px;display:flex;flex-direction:column;gap:10px">'
+            '<div style="display:flex;justify-content:space-between;align-items:baseline;gap:10px;flex-wrap:wrap">'
+            f'<span style="font-weight:700;font-size:16px">{escape(g["name"])}</span>'
+            f'<span style="display:flex;gap:10px;align-items:center"><span class="pf-sub" style="font-variant-numeric:tabular-nums">{escape(figures)}</span>{chip}</span></div>'
+            f'<div class="pf-bar" style="height:12px"><i style="width:{width:.1f}%;background:linear-gradient(90deg,{p["exp"]},{p["sav"]})"></i></div>'
+            f'{details}</div>'
+        )
+    return '<div style="display:flex;flex-direction:column;gap:14px;margin:6px 0 14px">' + "".join(cards) + "</div>"
+
+
+def pd_period(text: str):
+    import pandas as pd
+    return pd.Period(text[:7], "M")

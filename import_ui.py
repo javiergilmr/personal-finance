@@ -25,9 +25,11 @@ import sheets
 from i18n import t
 
 
-def _base_profile() -> dict[str, tuple[str, str]]:
+def _base_profile(goal_names: list[str]) -> dict[str, tuple[str, str]]:
     """Type and class implied by each well-known category (completed with your history and rules)."""
     profile = {"Freelance": (cl.INCOME, cl.NO_CLASS)}
+    for goal in goal_names:  # money sent to a savings goal is a transfer, never an expense
+        profile[goal] = (cl.TRANSFER, cl.NO_CLASS)
     for names in i18n.all_builtin_category_names():  # every language: data may have been saved in another one
         profile.update({
             names["transfer_out"]: (cl.TRANSFER, cl.NO_CLASS),
@@ -44,9 +46,9 @@ def _read(content: bytes) -> parser_bg.Statement:
     return parser_bg.read_pdf(content)
 
 
-def _category_profile(txns: pd.DataFrame, rules: list[dict]) -> dict[str, tuple[str, str]]:
+def _category_profile(txns: pd.DataFrame, rules: list[dict], goal_names: list[str]) -> dict[str, tuple[str, str]]:
     """category -> (type, class) from your history; ambiguous ones (e.g. "Others") are left out."""
-    profile = _base_profile()
+    profile = _base_profile(goal_names)
     for cat, sub in txns[txns["category"].astype(str) != ""].groupby("category"):
         if sub["type"].nunique() == 1:
             profile[cat] = Counter(zip(sub["type"], sub["cost_class"])).most_common(1)[0][0]
@@ -59,6 +61,24 @@ def _period_of(statement: parser_bg.Statement, dates) -> pd.Period:
     if statement.period:
         return pd.Period(f"{statement.period[0]}-{statement.period[1]:02d}", "M")
     return Counter(pd.Period(d, "M") for d in dates).most_common(1)[0][0]
+
+
+def _recent_imports(month_name) -> None:
+    """The latest imports, each one with a button to undo it."""
+    log = sheets.read_imports().head(5)
+    if log.empty:
+        return
+    with st.expander(t("🕑 Recent imports")):
+        st.caption(t("Undoing an import deletes the transactions it added. The rules it taught are kept."))
+        for r in log.itertuples():
+            when = str(r.imported_at).replace("T", " ")[:16]
+            c1, c2 = st.columns([4, 1], vertical_alignment="center")
+            c1.markdown(t("**{file}** · {n} transactions · {when}", file=r.file or "—", n=r.count, when=when))
+            confirm = c2.checkbox(t("Sure?"), key=f"undo_ok_{r.id}")
+            if c2.button(t("Undo"), key=f"undo_{r.id}", disabled=not confirm):
+                removed = sheets.undo_import(r.id)
+                st.toast(t("Import undone: {n} transactions deleted", n=removed))
+                st.rerun()
 
 
 def _success_screen(ok: dict, month_name) -> None:
@@ -84,10 +104,16 @@ def _success_screen(ok: dict, month_name) -> None:
         if b2.button(t("Import another statement")):
             del st.session_state["imp_ok"]
             st.rerun()
+        if ok.get("import_id") and st.button(t("↩️ Undo this import"), key="undo_last"):
+            sheets.undo_import(ok["import_id"])
+            del st.session_state["imp_ok"]
+            st.toast(t("Import undone: {n} transactions deleted", n=ok["n"]))
+            st.rerun()
 
 
-def import_tab(txns: pd.DataFrame, base_categories: list[str], money, month_name) -> None:
+def import_tab(txns: pd.DataFrame, base_categories: list[str], money, month_name, goal_names: list[str]) -> None:
     st.subheader(t("Import bank statement"))
+    _recent_imports(month_name)
     if "imp_ok" in st.session_state:
         _success_screen(st.session_state["imp_ok"], month_name)
         return
@@ -121,7 +147,7 @@ def import_tab(txns: pd.DataFrame, base_categories: list[str], money, month_name
 
     rules = sheets.read_rules()
     names = i18n.builtin_category_names()
-    profile = _category_profile(txns, rules)
+    profile = _category_profile(txns, rules, goal_names)
     base = pd.DataFrame(rows)
     first_pass = [cl.classify(r.original, r.bank_amount, statement.holder, rules, names) for r in base.itertuples()]
     resolved = sum(c.origin != "unclassified" for c in first_pass)
@@ -147,7 +173,7 @@ def import_tab(txns: pd.DataFrame, base_categories: list[str], money, month_name
         return
 
     categories = sorted(
-        set(base_categories) | set(i18n.suggested_categories()) | {r["category"] for r in rules}
+        set(base_categories) | set(goal_names) | set(i18n.suggested_categories()) | {r["category"] for r in rules}
         | set(txns["category"].astype(str)) - {""}
     )
     with st.expander(t("➕ Create new categories")):
@@ -277,6 +303,9 @@ def import_tab(txns: pd.DataFrame, base_categories: list[str], money, month_name
                  "or your card payment: it is saved but counts neither as income nor as expense. A merchant "
                  "credit (refund) is saved as a negative expense. 📅 = transaction from another month.",
                  transfer_out=names["transfer_out"]))
+    if goal_names:
+        st.caption(t("Savings goals ({goals}): choose one as the category to record the transfer as a deposit to that goal.",
+                     goals=", ".join(goal_names)))
     ed = st.data_editor(
         review,
         key=f"imp_rev_{uploaded.file_id}_{len(rules)}",
@@ -321,10 +350,12 @@ def import_tab(txns: pd.DataFrame, base_categories: list[str], money, month_name
         sheets.add_transactions(to_save)
         if new_rules:
             sheets.save_rules(new_rules)
+        period = _period_of(statement, [t_["date"] for t_ in to_save])
+        import_id = sheets.log_import(uploaded.name, str(period), [t_["key"] for t_ in to_save if t_["key"]])
         by_type = Counter(t["type"] for t in to_save)
         st.session_state["imp_ok"] = {
-            "n": len(to_save), "rules": len(new_rules),
-            "month": _period_of(statement, [t["date"] for t in to_save]),
+            "n": len(to_save), "rules": len(new_rules), "import_id": import_id,
+            "month": period,
             "expenses": money(sum(t["amount"] for t in to_save if t["type"] == cl.EXPENSE)),
             "income": money(sum(t["amount"] for t in to_save if t["type"] == cl.INCOME)),
             "used_savings": money(sum(t["amount"] for t in to_save if t["type"] == cl.USED_SAVINGS)),

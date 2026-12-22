@@ -26,6 +26,9 @@ TXNS = pd.DataFrame([
      "description": "ENTRE CUENTAS", "amount": 300.0, "key": ""},
 ]).assign(date=lambda d: pd.to_datetime(d["date"]))
 BUDGET = pd.DataFrame([{"category": "Food", "amount": 300.0, "since": ""}])
+GOALS = pd.DataFrame([{"name": "Trip", "target": 1000.0, "saved_before": 200.0, "deadline": "2027-06-30", "emergency": False},
+                      {"name": "Cushion", "target": 5000.0, "saved_before": 1500.0, "deadline": "", "emergency": True}])
+IMPORTS = pd.DataFrame(columns=["id", "imported_at", "file", "period", "count", "keys"])
 
 
 class FakeUpload:
@@ -46,7 +49,8 @@ def fake_statement():
 
 def fake_backend():
     patches = []
-    for name, value in (("read_transactions", TXNS), ("read_budget", BUDGET), ("read_rules", [])):
+    for name, value in (("read_transactions", TXNS), ("read_budget", BUDGET), ("read_rules", []),
+                        ("read_goals", GOALS), ("read_imports", IMPORTS)):
         fn = mock.MagicMock(return_value=value)
         fn.clear = lambda: None
         patches.append(mock.patch.object(sheets, name, fn))
@@ -68,8 +72,8 @@ class AppSmokeTest(unittest.TestCase):
 
     def test_english_and_spanish(self):
         for lang, tabs, title in (
-            ("en", ["📊 Summary", "➕ Add", "📥 Import", "📋 Transactions", "🎯 Budget"], "💰 Personal finance"),
-            ("es", ["📊 Resumen", "➕ Registrar", "📥 Importar", "📋 Movimientos", "🎯 Presupuesto"], "💰 Finanzas personales"),
+            ("en", ["📊 Summary", "➕ Add", "📥 Import", "📋 Transactions", "🎯 Budget", "🏆 Goals"], "💰 Personal finance"),
+            ("es", ["📊 Resumen", "➕ Registrar", "📥 Importar", "📋 Movimientos", "🎯 Presupuesto", "🏆 Metas"], "💰 Finanzas personales"),
         ):
             at = self.run_app(lang)
             self.assertEqual([e.value for e in at.exception], [], lang)

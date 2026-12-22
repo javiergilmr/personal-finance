@@ -1,8 +1,13 @@
 """Data layer: Google Sheets as the database.
 
-The spreadsheet has three tabs (created automatically if missing):
+The spreadsheet has five tabs (created automatically if missing):
   - Transactions: id | date | type | cost_class | category | description | amount | key
   - Rules: pattern | type | cost_class | category  (learned when importing bank statements)
+  - Goals: name | target | saved_before | deadline | emergency
+    A savings goal. What has been saved is `saved_before` plus the transactions whose category
+    is the goal's name (type Transfer adds, type Used savings subtracts).
+  - Imports: id | imported_at | file | period | count | keys
+    One row per bank statement import, so it can be undone (`keys` are the transaction keys).
   - Budget: category | amount | since
     Each row says "from month `since` (YYYY-MM) on, this category has this budget".
     An empty `since` = always. The budget of a month is, for each category, the most recent row
@@ -24,11 +29,15 @@ import streamlit as st
 TRANSACTIONS = "Transactions"
 BUDGET = "Budget"
 RULES = "Rules"
+GOALS = "Goals"
+IMPORTS = "Imports"
 # "key" and "since" were added later: they go last.
 # "key" identifies transactions imported from a bank statement (avoids duplicates).
 TXN_COLS = ["id", "date", "type", "cost_class", "category", "description", "amount", "key"]
 BUDGET_COLS = ["category", "amount", "since"]
 RULE_COLS = ["pattern", "type", "cost_class", "category"]
+GOAL_COLS = ["name", "target", "saved_before", "deadline", "emergency"]
+IMPORT_COLS = ["id", "imported_at", "file", "period", "count", "keys"]
 
 ACCOUNT_FIELDS = ["project_id", "private_key_id", "private_key", "client_email", "client_id"]
 
@@ -108,6 +117,8 @@ def _workbook() -> gspread.Spreadsheet:
     _ensure_tab(workbook, TRANSACTIONS, TXN_COLS)
     _ensure_tab(workbook, BUDGET, BUDGET_COLS)
     _ensure_tab(workbook, RULES, RULE_COLS)
+    _ensure_tab(workbook, GOALS, GOAL_COLS)
+    _ensure_tab(workbook, IMPORTS, IMPORT_COLS)
     return workbook
 
 
@@ -157,6 +168,30 @@ def read_rules() -> list[dict]:
     return [r for r in rules if r["pattern"] and r["category"]]
 
 
+@st.cache_data(ttl=60)
+def read_goals() -> pd.DataFrame:
+    """Savings goals: name, target, saved_before, deadline ("YYYY-MM-DD" or ""), emergency (bool)."""
+    rows = _sheet(GOALS).get_all_records(expected_headers=GOAL_COLS)
+    df = pd.DataFrame(rows, columns=GOAL_COLS)
+    df["name"] = df["name"].astype(str).str.strip()
+    df["target"] = pd.to_numeric(df["target"], errors="coerce").fillna(0.0)
+    df["saved_before"] = pd.to_numeric(df["saved_before"], errors="coerce").fillna(0.0)
+    df["deadline"] = df["deadline"].fillna("").astype(str).str.strip()
+    df["emergency"] = df["emergency"].astype(str).str.strip().str.lower().isin(["yes", "true", "1", "y", "si", "sí"])
+    return df[df["name"] != ""].reset_index(drop=True)
+
+
+@st.cache_data(ttl=60)
+def read_imports() -> pd.DataFrame:
+    """Logged imports, newest first: id, imported_at, file, period, count, keys (list)."""
+    rows = _sheet(IMPORTS).get_all_records(expected_headers=IMPORT_COLS)
+    df = pd.DataFrame(rows, columns=IMPORT_COLS)
+    df["id"] = df["id"].astype(str)
+    df["count"] = pd.to_numeric(df["count"], errors="coerce").fillna(0).astype(int)
+    df["keys"] = df["keys"].astype(str).map(lambda k: [x for x in k.split(",") if x])
+    return df[df["id"] != ""].iloc[::-1].reset_index(drop=True)
+
+
 def budget_for_month(history: pd.DataFrame, month: pd.Period) -> pd.DataFrame:
     """Budget in force in `month`: [category, amount], only amounts > 0."""
     key = str(month)  # "YYYY-MM"; "" (always) sorts before any month
@@ -169,6 +204,8 @@ def _invalidate() -> None:
     read_transactions.clear()
     read_budget.clear()
     read_rules.clear()
+    read_goals.clear()
+    read_imports.clear()
 
 
 # ---------- Writing ----------
@@ -234,6 +271,85 @@ def delete_transaction(txn_id: str) -> None:
     if cell is not None:
         sheet.delete_rows(cell.row)
     _invalidate()
+
+
+def _number(value) -> float:
+    """A cell value as a float; empty or invalid becomes 0 (never NaN)."""
+    number = pd.to_numeric(value, errors="coerce")
+    return 0.0 if pd.isna(number) else float(number)
+
+
+def save_goals(edited: pd.DataFrame) -> int:
+    """Replace all goals with the edited table. Rows without a name are dropped. Returns how many were saved."""
+    rows = []
+    for r in edited.to_dict("records"):
+        name = str(r.get("name") or "").strip()
+        if not name:
+            continue
+        deadline = r.get("deadline")
+        deadline = "" if deadline is None or pd.isna(deadline) or deadline == "" else str(pd.to_datetime(deadline).date())
+        rows.append([
+            name, _number(r.get("target")), _number(r.get("saved_before")),
+            deadline, "yes" if r.get("emergency") else "",
+        ])
+    sheet = _sheet(GOALS)
+    sheet.batch_clear(["A2:E"])
+    if rows:
+        sheet.update(rows, "A2", value_input_option="RAW")
+    _invalidate()
+    return len(rows)
+
+
+def log_import(file: str, period: str, keys: list[str]) -> str:
+    """Record an import so it can be undone later. Returns its id."""
+    import_id = uuid.uuid4().hex[:8]
+    _sheet(IMPORTS).append_rows(
+        [[import_id, datetime.now().isoformat(timespec="seconds"), file, period, len(keys), ",".join(keys)]],
+        value_input_option="RAW",
+    )
+    _invalidate()
+    return import_id
+
+
+def _contiguous_ranges(rows: list[int]) -> list[tuple[int, int]]:
+    """[3, 4, 5, 9] -> [(3, 5), (9, 9)] (1-based, inclusive)."""
+    ranges: list[tuple[int, int]] = []
+    for r in sorted(rows):
+        if ranges and r == ranges[-1][1] + 1:
+            ranges[-1] = (ranges[-1][0], r)
+        else:
+            ranges.append((r, r))
+    return ranges
+
+
+def undo_import(import_id: str) -> int:
+    """Delete the transactions of a logged import and its log row. Returns how many transactions went.
+
+    The rules learned during that import are kept (they only help to classify the next statements).
+    """
+    log = read_imports()
+    entry = log[log["id"] == str(import_id)]
+    if entry.empty:
+        return 0
+    keys = set(entry.iloc[0]["keys"])
+
+    txn_sheet = _sheet(TRANSACTIONS)
+    key_col = TXN_COLS.index("key") + 1
+    rows = [i for i, k in enumerate(txn_sheet.col_values(key_col), start=1) if i > 1 and k in keys]
+    requests = [
+        {"deleteDimension": {"range": {"sheetId": txn_sheet.id, "dimension": "ROWS",
+                                       "startIndex": first - 1, "endIndex": last}}}
+        for first, last in reversed(_contiguous_ranges(rows))  # bottom first: indexes above do not move
+    ]
+    if requests:
+        _workbook().batch_update({"requests": requests})
+
+    log_sheet = _sheet(IMPORTS)
+    cell = log_sheet.find(str(import_id), in_column=1)
+    if cell is not None:
+        log_sheet.delete_rows(cell.row)
+    _invalidate()
+    return len(rows)
 
 
 def save_budget(month: pd.Period, edited: pd.DataFrame, only_this_month: bool = False) -> int:
