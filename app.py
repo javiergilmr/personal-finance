@@ -14,6 +14,7 @@ import streamlit as st
 import classifier as cl
 import i18n
 import import_ui
+import insights
 import sheets
 import theme
 from i18n import t
@@ -64,6 +65,7 @@ if not sheets.credentials_configured():
 try:
     txns = sheets.read_transactions()
     budget_history = sheets.read_budget()
+    goals = sheets.read_goals()
 except Exception as e:  # wrong credentials, sheet not shared, no internet...
     st.error(t("Could not read the Google Sheet: {error}", error=e))
     st.info(t("Check that you shared the sheet with the service account email (as Editor)."))
@@ -94,6 +96,8 @@ if st.sidebar.button(t("🔄 Reload data")):
     sheets.read_transactions.clear()
     sheets.read_budget.clear()
     sheets.read_rules.clear()
+    sheets.read_goals.clear()
+    sheets.read_imports.clear()
     st.rerun()
 
 imported = txns.loc[txns["key"].astype(str) != "", "date"]  # the ones that come from a PDF
@@ -110,8 +114,8 @@ budget = sheets.budget_for_month(budget_history, month)  # in force in the chose
 total_budget = budget["amount"].sum()
 
 # Changing `default` renews the element: that is how the "View summary" button of Import opens this tab.
-TAB_NAMES = [t("📊 Summary"), t("➕ Add"), t("📥 Import"), t("📋 Transactions"), t("🎯 Budget")]
-tab_summary, tab_add, tab_import, tab_txns, tab_budget = st.tabs(
+TAB_NAMES = [t("📊 Summary"), t("➕ Add"), t("📥 Import"), t("📋 Transactions"), t("🎯 Budget"), t("🏆 Goals")]
+tab_summary, tab_add, tab_import, tab_txns, tab_budget, tab_goals = st.tabs(
     TAB_NAMES,
     default=TAB_NAMES[0] if st.session_state.pop("open_summary", False) else None,
 )
@@ -143,6 +147,11 @@ with tab_summary:
             + ("  " + t("⚠️ Exceeded") if used > 1 else ""),
             used,
         ), unsafe_allow_html=True)
+
+    pace = insights.month_pace(month, today, expenses=expenses, fixed=fixed, variable=variable,
+                               total_budget=total_budget)
+    if pace:
+        st.markdown(theme.pace_card(look, pace, money), unsafe_allow_html=True)
 
     # --- Chart: spending and savings per month (last 12 months) ---
     st.markdown("#### " + t("Expenses and savings per month"))
@@ -216,6 +225,11 @@ with tab_summary:
         comp = comp.sort_values("spent", ascending=False)
         st.markdown(theme.category_rows(look, comp.to_dict("records"), money), unsafe_allow_html=True)
 
+    trends = insights.category_trends(txns, month)
+    if trends:
+        st.markdown("#### " + t("Compared with previous months"))
+        st.markdown(theme.trend_rows(look, trends, money, in_progress=month == current_month), unsafe_allow_html=True)
+
 # ---------------------------------------------------------------------------
 # Add entry
 # ---------------------------------------------------------------------------
@@ -288,6 +302,7 @@ with tab_import:
         sorted(set(i18n.expense_categories()) | set(i18n.income_categories()) | set(budget_history["category"])),
         money,
         month_name,
+        list(goals["name"]),
     )
 
 # ---------------------------------------------------------------------------
@@ -424,3 +439,54 @@ with tab_budget:
                     "amount": st.column_config.NumberColumn(t("Amount"), format="dollar"),
                 },
             )
+
+# ---------------------------------------------------------------------------
+# Savings goals
+# ---------------------------------------------------------------------------
+with tab_goals:
+    st.subheader(t("Savings goals"))
+    st.caption(t("A deposit counts when its category is the goal's name (type Transfer): choose it when you "
+                 "import a statement or edit a transaction. A withdrawal uses type Used savings with the goal as "
+                 "category. Use a name that no expense category has."))
+    progress = [insights.goal_progress(g, txns, today) for g in goals.to_dict("records")]
+    if progress:
+        st.markdown(theme.goals_summary(
+            look,
+            saved=money(sum(g["saved"] for g in progress)),
+            target=money(sum(g["target"] for g in progress)),
+            this_month=money(insights.saved_in_month(txns, list(goals["name"]), month)),
+        ), unsafe_allow_html=True)
+        st.markdown(theme.goal_cards(look, progress, money, month_name), unsafe_allow_html=True)
+    else:
+        st.info(t("You have no goals yet. Add the first one in the table below."))
+
+    st.markdown("#### " + t("Edit goals"))
+    goals_round = st.session_state.get("goals_edit_n", 0)
+    table = goals.copy()
+    table["deadline"] = table["deadline"].map(lambda d: pd.to_datetime(d).date() if d else None)
+    edited_goals = st.data_editor(
+        table, key=f"goals_{goals_round}", num_rows="dynamic", hide_index=True, width="stretch",
+        column_config={
+            "name": st.column_config.TextColumn(t("Goal"), required=True),
+            "target": st.column_config.NumberColumn(t("Target"), min_value=0, format="dollar"),
+            "saved_before": st.column_config.NumberColumn(
+                t("Already saved"), min_value=0, format="dollar",
+                help=t("What you had saved before using the app. Deposits made from now on are added to it.")),
+            "deadline": st.column_config.DateColumn(t("Deadline (optional)"), format="DD/MM/YYYY"),
+            "emergency": st.column_config.CheckboxColumn(
+                t("Emergency fund"), help=t("Shows how many months of your expenses it covers.")),
+        },
+    )
+    if st.button(t("Save goals"), type="primary"):
+        names = [str(n).strip() for n in edited_goals["name"].dropna() if str(n).strip()]
+        expense_names = set(txns.loc[txns["type"] == cl.EXPENSE, "category"]) | set(budget_history["category"])
+        if len(set(names)) != len(names):
+            st.error(t("Two goals have the same name."))
+        elif set(names) & expense_names:
+            st.error(t("These names are already expense categories: {names}. Choose another name.",
+                       names=", ".join(sorted(set(names) & expense_names))))
+        else:
+            n = sheets.save_goals(edited_goals)
+            st.session_state["goals_edit_n"] = goals_round + 1
+            st.toast(t("{n} goal(s) saved ✅", n=n))
+            st.rerun()
