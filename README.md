@@ -21,6 +21,7 @@
 - **Month pace:** how much you can spend per day and where the month will close.
 - **Comparison with earlier months** by category, and **savings goals** with an emergency fund.
 - **Undo an import** with one click.
+- **Delete a whole month** (with typed confirmation) and restore it for 30 days.
 - **English and Spanish** interface, and a **native window** (no browser) on Windows.
 
 <details>
@@ -64,6 +65,7 @@ Your data stays **yours and readable**: it lives in a Google Sheet in your own D
 | 🔎 **Comparison with earlier months** | Each category against the average of the previous three months, and your savings against your usual savings. |
 | 🏆 **Savings goals** | Goals with a target, optional deadline and what you already had saved. A goal is a category: choose it when you import a statement and the transfer counts as a deposit. Shows progress, the month you will reach it at your pace, what you need per month for the deadline, and, for an emergency fund, how many months of expenses it covers. |
 | ↩️ **Undo an import** | Every import is logged and can be undone in one click (it deletes only the transactions that import added). |
+| 🗑️ **Delete a month** | In *Transactions → Danger zone*: you tick a box and type the month's name. A copy goes to the `Trash` tab and can be restored for 30 days, then it is erased. |
 | 📈 **Charts** | Spending and savings for the last 12 months, and spending per category compared with the budget. |
 | ➕ **Quick entry** | A form to add income and expenses, with your own categories. |
 | 🔁 **Recurring fixed expenses** | Copy last month's fixed expenses into the current month in one click. |
@@ -87,7 +89,7 @@ flowchart LR
 ```
 
 - **Interface:** [Streamlit](https://streamlit.io) in Python, with charts built in [Altair](https://altair-viz.github.io).
-- **Data:** a Google Sheet with five tabs (`Transactions`, `Budget`, `Rules`, `Goals` and `Imports`), which the app creates automatically the first time. A sheet from an earlier Spanish version (`Movimientos`, `Presupuesto`, `Reglas`) is migrated automatically on first open; the original tabs are kept as `backup_<name>_<date>`.
+- **Data:** a Google Sheet with six tabs (`Transactions`, `Budget`, `Rules`, `Goals`, `Imports` and `Trash`), which the app creates automatically the first time. A sheet from an earlier Spanish version (`Movimientos`, `Presupuesto`, `Reglas`) is migrated automatically on first open; the original tabs are kept as `backup_<name>_<date>`.
 - **Access:** a Google *service account* with editor permission **only on that sheet**. The app has no access to the rest of your Drive.
 
 ## Getting started
@@ -189,6 +191,7 @@ Every `git push` to `main` updates the deployed app automatically.
 | `Budget` | `category`, `amount` (monthly), `since` (YYYY-MM; empty = always) |
 | `Goals` | `name` (also the category that records its deposits), `target`, `saved_before`, `deadline` (YYYY-MM-DD, optional), `emergency` (`yes` for an emergency fund) |
 | `Imports` | `id`, `imported_at`, `file`, `period`, `count`, `keys` (the transactions each import added, used to undo it) |
+| `Trash` | `batch_id`, `deleted_at`, `month` + the `Transactions` columns (deleted months, kept 30 days; checked each time the app opens) |
 
 The budget keeps its history: each row says from which month an amount applies, so changing it never alters earlier months.
 

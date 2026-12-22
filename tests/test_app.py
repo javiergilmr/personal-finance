@@ -29,6 +29,7 @@ BUDGET = pd.DataFrame([{"category": "Food", "amount": 300.0, "since": ""}])
 GOALS = pd.DataFrame([{"name": "Trip", "target": 1000.0, "saved_before": 200.0, "deadline": "2027-06-30", "emergency": False},
                       {"name": "Cushion", "target": 5000.0, "saved_before": 1500.0, "deadline": "", "emergency": True}])
 IMPORTS = pd.DataFrame(columns=["id", "imported_at", "file", "period", "count", "keys"])
+TRASH = pd.DataFrame(columns=sheets.TRASH_COLS)
 
 
 class FakeUpload:
@@ -50,7 +51,8 @@ def fake_statement():
 def fake_backend():
     patches = []
     for name, value in (("read_transactions", TXNS), ("read_budget", BUDGET), ("read_rules", []),
-                        ("read_goals", GOALS), ("read_imports", IMPORTS)):
+                        ("read_goals", GOALS), ("read_imports", IMPORTS),
+                        ("read_trash", TRASH), ("purge_trash", 0)):
         fn = mock.MagicMock(return_value=value)
         fn.clear = lambda: None
         patches.append(mock.patch.object(sheets, name, fn))
@@ -98,6 +100,34 @@ class AppSmokeTest(unittest.TestCase):
         with mock.patch("i18n.detect_language", return_value="es"):
             at = self.run_app()
         self.assertEqual([t.value for t in at.title], ["💰 Finanzas personales"])
+
+    def test_delete_month_needs_checkbox_and_typed_month(self):
+        at = self.run_app("en")
+        month = at.sidebar.selectbox(key="selected_month").value
+        label = f"{['January','February','March','April','May','June','July','August','September','October','November','December'][month.month - 1]} {month.year}".lower()
+        button = lambda: next(b for b in at.button if b.label == "Delete the whole month")
+        self.assertTrue(button().disabled)
+        with mock.patch.object(sheets, "delete_month", return_value=3) as delete:
+            at.checkbox[-1].check().run()
+            self.assertTrue(button().disabled, "the checkbox alone is not enough")
+            at.text_input[-1].input("wrong").run()
+            self.assertTrue(button().disabled)
+            at.text_input[-1].input(label).run()
+            self.assertFalse(button().disabled)
+            button().click().run()
+            delete.assert_called_once_with(month)
+        self.assertEqual([e.value for e in at.exception], [])
+
+    def test_trash_lists_deleted_months_and_restores(self):
+        trash = pd.DataFrame([{"batch_id": "b1", "deleted_at": pd.Timestamp.now() - pd.Timedelta(days=2), "month": "2026-10",
+                               "id": "z", "date": "2026-10-02", "type": "Income", "cost_class": "—", "category": "Salary",
+                               "description": "ACH", "amount": 10.0, "key": ""}])
+        with mock.patch.object(sheets, "read_trash", return_value=trash), \
+             mock.patch.object(sheets, "restore_batch", return_value=(1, 0)) as restore:
+            at = self.run_app("en")
+            self.assertEqual([e.value for e in at.exception], [])
+            next(b for b in at.button if b.label == "Restore").click().run()
+            restore.assert_called_once_with("b1")
 
     def test_import_flow_renders_in_both_languages(self):
         for lang in ("en", "es"):

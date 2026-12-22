@@ -1,7 +1,7 @@
 """sheets.py with fake sheets (never touches Google)."""
 
 import copy
-from datetime import date
+from datetime import date, datetime, timedelta
 import sys
 import unittest
 from pathlib import Path
@@ -255,6 +255,102 @@ class GoalsAndImportsTest(unittest.TestCase):
         with mock.patch.object(sheets, "read_imports", return_value=log), \
              mock.patch.object(sheets, "_workbook", side_effect=AssertionError("must not touch the sheet")):
             self.assertEqual(sheets.undo_import("nope"), 0)
+
+
+class TrashSheet:
+    """Worksheet double: a grid whose first column is the id column, with append/col_values."""
+    def __init__(self, sid, rows):
+        self.id, self.rows, self.appended = sid, rows, []
+
+    def col_values(self, col):
+        return [r[col - 1] for r in self.rows]
+
+    def append_rows(self, rows, value_input_option=None):
+        self.appended += rows
+
+
+class DeleteMonthTest(unittest.TestCase):
+    TXNS = pd.DataFrame([
+        {"id": "a", "date": "2026-11-30", "type": "Expense", "cost_class": "Variable", "category": "Food",
+         "description": "x", "amount": 5.0, "key": ""},
+        {"id": "b", "date": "2026-12-02", "type": "Income", "cost_class": "—", "category": "Salary",
+         "description": "ACH", "amount": 100.0, "key": "bg_b"},
+        {"id": "c", "date": "2026-12-03", "type": "Expense", "cost_class": "Fixed", "category": "Rent",
+         "description": "Rent", "amount": 40.0, "key": ""},
+    ]).assign(date=lambda d: pd.to_datetime(d["date"]))
+
+    def patches(self, txn_sheet, trash_sheet, workbook):
+        return (mock.patch.object(sheets, "read_transactions", return_value=self.TXNS),
+                mock.patch.object(sheets, "_sheet", side_effect=lambda n: txn_sheet if n == sheets.TRANSACTIONS else trash_sheet),
+                mock.patch.object(sheets, "_workbook", return_value=workbook), mock.patch.object(sheets, "_invalidate"))
+
+    def test_copies_to_trash_then_deletes_only_that_month(self):
+        txn_sheet = TrashSheet(5, [["id"], ["a"], ["b"], ["c"]])
+        trash_sheet = TrashSheet(9, [["batch_id"]])
+        workbook = mock.Mock()
+        p = self.patches(txn_sheet, trash_sheet, workbook)
+        with p[0], p[1], p[2], p[3]:
+            n = sheets.delete_month(pd.Period("2026-12"), now=datetime(2026, 12, 22, 10, 0))
+        self.assertEqual(n, 2)
+        self.assertEqual([r[3] for r in trash_sheet.appended], ["b", "c"])
+        self.assertTrue(all(r[2] == "2026-12" and r[1] == "2026-12-22T10:00:00" for r in trash_sheet.appended))
+        ranges = [r["deleteDimension"]["range"] for r in workbook.batch_update.call_args[0][0]["requests"]]
+        self.assertEqual([(r["startIndex"], r["endIndex"]) for r in ranges], [(2, 4)])  # rows 3-4; "a" stays
+
+    def test_empty_month_touches_nothing(self):
+        p = self.patches(None, None, mock.Mock(side_effect=AssertionError))
+        with p[0], p[1], p[2], p[3]:
+            self.assertEqual(sheets.delete_month(pd.Period("2027-01")), 0)
+
+    def test_failed_delete_removes_the_copy(self):
+        txn_sheet = TrashSheet(5, [["id"], ["b"], ["c"]])
+        trash_sheet = TrashSheet(9, [["batch_id"]])
+        workbook = mock.Mock()
+        workbook.batch_update.side_effect = [RuntimeError("boom"), None]
+        p = self.patches(txn_sheet, trash_sheet, workbook)
+        with p[0], p[1], p[2], p[3], \
+             mock.patch.object(sheets, "_remove_trash_batch") as remove, self.assertRaises(RuntimeError):
+            sheets.delete_month(pd.Period("2026-12"))
+        remove.assert_called_once()
+
+
+class TrashTest(unittest.TestCase):
+    def trash(self, days_ago_list, now):
+        rows = []
+        for batch, days in days_ago_list:
+            rows.append({"batch_id": batch, "deleted_at": now - timedelta(days=days), "month": "2026-12",
+                         "id": f"id_{batch}", "date": "2026-12-02", "type": "Income", "cost_class": "—",
+                         "category": "Salary", "description": "ACH", "amount": 100.0, "key": f"bg_{batch}"})
+        return pd.DataFrame(rows)
+
+    def test_batches_expire_after_thirty_days(self):
+        now = datetime(2027, 1, 31)
+        batches = sheets.trash_batches(self.trash([("new", 1), ("old", 29)], now))
+        self.assertEqual(list(batches["batch_id"]), ["new", "old"])
+        self.assertEqual(batches.loc[0, "expires_at"], now - timedelta(days=1) + timedelta(days=30))
+
+    def test_purge_drops_only_expired_batches(self):
+        now = datetime(2027, 2, 15)
+        trash = self.trash([("fresh", 3), ("stale", 31)], now)
+        sheet = TrashSheet(9, [["batch_id"], ["fresh"], ["stale"]])
+        workbook = mock.Mock()
+        with mock.patch.object(sheets, "read_trash", return_value=trash), mock.patch.object(sheets, "_sheet", return_value=sheet), \
+             mock.patch.object(sheets, "_workbook", return_value=workbook), mock.patch.object(sheets, "_invalidate"):
+            self.assertEqual(sheets.purge_trash(now), 1)
+        ranges = [r["deleteDimension"]["range"] for r in workbook.batch_update.call_args[0][0]["requests"]]
+        self.assertEqual([(r["startIndex"], r["endIndex"]) for r in ranges], [(2, 3)])
+
+    def test_restore_skips_what_already_exists(self):
+        now = datetime(2027, 1, 5)
+        trash = pd.concat([self.trash([("x", 1)], now), self.trash([("x", 1)], now).assign(id="id_dup", key="")])
+        current = DeleteMonthTest.TXNS.assign(id=["id_dup", "q", "r"])  # one id already present
+        txn_sheet, trash_sheet = TrashSheet(5, [["id"]]), TrashSheet(9, [["batch_id"], ["x"], ["x"]])
+        with mock.patch.object(sheets, "read_trash", return_value=trash), mock.patch.object(sheets, "read_transactions", return_value=current), \
+             mock.patch.object(sheets, "_sheet", side_effect=lambda n: txn_sheet if n == sheets.TRANSACTIONS else trash_sheet), \
+             mock.patch.object(sheets, "_workbook", return_value=mock.Mock()), mock.patch.object(sheets, "_invalidate"):
+            restored, skipped = sheets.restore_batch("x")
+        self.assertEqual((restored, skipped), (1, 1))
+        self.assertEqual(txn_sheet.appended[0][0], "id_x")
 
 
 if __name__ == "__main__":

@@ -290,6 +290,23 @@ STRINGS: dict[str, dict[str, str]] = {
         "Transaction": "Movimiento",
         "Delete": "Borrar",
         "Transaction deleted": "Movimiento borrado",
+        "⚠️ Danger zone: delete the whole month": "⚠️ Zona de peligro: borrar el mes completo",
+        "There is nothing to delete in this month.": "No hay nada que borrar en este mes.",
+        "This removes **all {n} transactions of {month}** (income {income}, expenses {expenses}). Budget and learned rules stay. Savings goals count their deposits from the transactions, so their progress will drop if this month had deposits.":
+            "Esto elimina **los {n} movimientos de {month}** (ingresos {income}, gastos {expenses}). El presupuesto y las reglas aprendidas se quedan. Las metas de ahorro cuentan sus depósitos a partir de los movimientos, así que su avance bajará si este mes tenía depósitos.",
+        "A copy is kept for {days} days so you can restore it (see “Recently deleted months” below). After that it is erased for good.":
+            "Se guarda una copia durante {days} días para que puedas restaurarla (mira “Meses borrados recientemente” abajo). Pasado ese tiempo se borra definitivamente.",
+        "I understand that these transactions will be deleted": "Entiendo que estos movimientos se borrarán",
+        "To confirm, type **{month}**": "Para confirmar, escribe **{month}**",
+        "Delete the whole month": "Borrar el mes completo",
+        "{n} transactions moved to the trash ✅": "{n} movimientos movidos a la papelera ✅",
+        "♻️ Recently deleted months ({n})": "♻️ Meses borrados recientemente ({n})",
+        "Nothing here. A deleted month can be restored for {days} days.": "No hay nada aquí. Un mes borrado se puede restaurar durante {days} días.",
+        "**{month}** · {n} transactions · deleted on {date} · expires in {left} day(s)":
+            "**{month}** · {n} movimientos · borrado el {date} · caduca en {left} día(s)",
+        "Restore": "Restaurar",
+        "{n} restored ✅ · {skipped} skipped because they already exist": "{n} restaurados ✅ · {skipped} omitidos porque ya existen",
+        "{n} restored ✅": "{n} restaurados ✅",
         "Budget of {month}": "Presupuesto de {month}",
         "When saving, choose: **from this month on** (until you change it again) or **only for this month** (a one-off extra; next month goes back to its value). Earlier months keep their budget. Add rows with the + below; to remove a category, delete its row.":
             "Elige al guardar: **desde este mes en adelante** (hasta que lo vuelvas a cambiar) o **solo para este mes** (un extra puntual; el mes siguiente vuelve a su valor). Los meses anteriores conservan su presupuesto. Añade filas con el + de abajo; para quitar una categoría, borra su fila.",

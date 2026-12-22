@@ -20,7 +20,7 @@ automatically the first time the app opens them; every migrated tab is copied fi
 from __future__ import annotations
 
 import uuid
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 import gspread
 import pandas as pd
@@ -31,6 +31,7 @@ BUDGET = "Budget"
 RULES = "Rules"
 GOALS = "Goals"
 IMPORTS = "Imports"
+TRASH = "Trash"
 # "key" and "since" were added later: they go last.
 # "key" identifies transactions imported from a bank statement (avoids duplicates).
 TXN_COLS = ["id", "date", "type", "cost_class", "category", "description", "amount", "key"]
@@ -38,6 +39,8 @@ BUDGET_COLS = ["category", "amount", "since"]
 RULE_COLS = ["pattern", "type", "cost_class", "category"]
 GOAL_COLS = ["name", "target", "saved_before", "deadline", "emergency"]
 IMPORT_COLS = ["id", "imported_at", "file", "period", "count", "keys"]
+TRASH_COLS = ["batch_id", "deleted_at", "month", *TXN_COLS]  # deleted months wait here to be restored
+TRASH_DAYS = 30  # how long a deleted month can be restored
 
 ACCOUNT_FIELDS = ["project_id", "private_key_id", "private_key", "client_email", "client_id"]
 
@@ -119,6 +122,7 @@ def _workbook() -> gspread.Spreadsheet:
     _ensure_tab(workbook, RULES, RULE_COLS)
     _ensure_tab(workbook, GOALS, GOAL_COLS)
     _ensure_tab(workbook, IMPORTS, IMPORT_COLS)
+    _ensure_tab(workbook, TRASH, TRASH_COLS)
     return workbook
 
 
@@ -192,6 +196,30 @@ def read_imports() -> pd.DataFrame:
     return df[df["id"] != ""].iloc[::-1].reset_index(drop=True)
 
 
+@st.cache_data(ttl=60)
+def read_trash() -> pd.DataFrame:
+    """Rows of deleted months still in the trash: batch_id, deleted_at (datetime), month, then TXN_COLS."""
+    rows = _sheet(TRASH).get_all_records(expected_headers=TRASH_COLS)
+    df = pd.DataFrame(rows, columns=TRASH_COLS)
+    df["batch_id"] = df["batch_id"].astype(str)
+    df["deleted_at"] = pd.to_datetime(df["deleted_at"], errors="coerce")
+    for col in ("month", "id", "key"):
+        df[col] = df[col].astype(str)
+    df["amount"] = pd.to_numeric(df["amount"], errors="coerce").fillna(0.0)
+    return df[df["batch_id"] != ""].reset_index(drop=True)
+
+
+def trash_batches(trash: pd.DataFrame, now: datetime | None = None) -> pd.DataFrame:
+    """One row per deleted month: batch_id, month, deleted_at, count, expires_at (newest first)."""
+    cols = ["batch_id", "month", "deleted_at", "count", "expires_at"]
+    if trash.empty:
+        return pd.DataFrame(columns=cols)
+    out = (trash.groupby("batch_id", as_index=False)
+           .agg(month=("month", "first"), deleted_at=("deleted_at", "first"), count=("id", "size")))
+    out["expires_at"] = out["deleted_at"] + timedelta(days=TRASH_DAYS)
+    return out.sort_values("deleted_at", ascending=False).reset_index(drop=True)[cols]
+
+
 def budget_for_month(history: pd.DataFrame, month: pd.Period) -> pd.DataFrame:
     """Budget in force in `month`: [category, amount], only amounts > 0."""
     key = str(month)  # "YYYY-MM"; "" (always) sorts before any month
@@ -206,6 +234,7 @@ def _invalidate() -> None:
     read_rules.clear()
     read_goals.clear()
     read_imports.clear()
+    read_trash.clear()
 
 
 # ---------- Writing ----------
@@ -322,6 +351,17 @@ def _contiguous_ranges(rows: list[int]) -> list[tuple[int, int]]:
     return ranges
 
 
+def _delete_rows(sheet, rows: list[int]) -> None:
+    """Delete rows (1-based numbers) in one batched request, bottom ranges first so indexes above do not move."""
+    requests = [
+        {"deleteDimension": {"range": {"sheetId": sheet.id, "dimension": "ROWS",
+                                       "startIndex": first - 1, "endIndex": last}}}
+        for first, last in reversed(_contiguous_ranges(rows))
+    ]
+    if requests:
+        _workbook().batch_update({"requests": requests})
+
+
 def undo_import(import_id: str) -> int:
     """Delete the transactions of a logged import and its log row. Returns how many transactions went.
 
@@ -336,18 +376,87 @@ def undo_import(import_id: str) -> int:
     txn_sheet = _sheet(TRANSACTIONS)
     key_col = TXN_COLS.index("key") + 1
     rows = [i for i, k in enumerate(txn_sheet.col_values(key_col), start=1) if i > 1 and k in keys]
-    requests = [
-        {"deleteDimension": {"range": {"sheetId": txn_sheet.id, "dimension": "ROWS",
-                                       "startIndex": first - 1, "endIndex": last}}}
-        for first, last in reversed(_contiguous_ranges(rows))  # bottom first: indexes above do not move
-    ]
-    if requests:
-        _workbook().batch_update({"requests": requests})
+    _delete_rows(txn_sheet, rows)
 
     log_sheet = _sheet(IMPORTS)
     cell = log_sheet.find(str(import_id), in_column=1)
     if cell is not None:
         log_sheet.delete_rows(cell.row)
+    _invalidate()
+    return len(rows)
+
+
+def delete_month(month: pd.Period, now: datetime | None = None) -> int:
+    """Move every transaction of `month` to the trash and delete it from Transactions.
+
+    The copy is written first: if deleting fails, the copy is removed again so nothing is lost or
+    left half done. Returns how many transactions were moved. Budget, rules and goals are untouched.
+    """
+    txns = read_transactions()
+    mine = txns[txns["date"].dt.to_period("M") == month]
+    if mine.empty:
+        return 0
+    now = now or datetime.now()
+    batch_id = uuid.uuid4().hex[:8]
+    stamp = now.isoformat(timespec="seconds")
+    backup = [[batch_id, stamp, str(month), r.id, r.date.date().isoformat(), r.type, r.cost_class,
+               r.category, r.description, float(r.amount), r.key] for r in mine.itertuples()]
+    trash_sheet = _sheet(TRASH)
+    trash_sheet.append_rows(backup, value_input_option="RAW")
+    try:
+        txn_sheet = _sheet(TRANSACTIONS)
+        wanted = set(mine["id"])
+        rows = [i for i, v in enumerate(txn_sheet.col_values(TXN_COLS.index("id") + 1), start=1)
+                if i > 1 and v in wanted]
+        _delete_rows(txn_sheet, rows)
+    except Exception:
+        _remove_trash_batch(batch_id)  # undo the copy; the transactions are still where they were
+        raise
+    finally:
+        _invalidate()
+    return len(backup)
+
+
+def _remove_trash_batch(batch_id: str) -> None:
+    sheet = _sheet(TRASH)
+    rows = [i for i, v in enumerate(sheet.col_values(1), start=1) if i > 1 and v == batch_id]
+    _delete_rows(sheet, rows)
+
+
+def restore_batch(batch_id: str) -> tuple[int, int]:
+    """Put a deleted month back. Returns (restored, skipped): a transaction is skipped when the
+    same id or bank key is already in Transactions (e.g. you re-imported the statement meanwhile)."""
+    trash = read_trash()
+    batch = trash[trash["batch_id"] == str(batch_id)]
+    if batch.empty:
+        return 0, 0
+    current = read_transactions()
+    ids = set(current["id"])
+    keys = set(current["key"]) - {""}
+    rows = []
+    for r in batch.itertuples():
+        if r.id in ids or (r.key and r.key in keys):
+            continue
+        rows.append([r.id, str(r.date), r.type, r.cost_class, r.category, r.description, float(r.amount), r.key])
+    if rows:
+        _sheet(TRANSACTIONS).append_rows(rows, value_input_option="RAW")
+    _remove_trash_batch(str(batch_id))
+    _invalidate()
+    return len(rows), len(batch) - len(rows)
+
+
+def purge_trash(now: datetime | None = None) -> int:
+    """Permanently drop the trash rows older than TRASH_DAYS. Returns how many went."""
+    trash = read_trash()
+    if trash.empty:
+        return 0
+    limit = (now or datetime.now()) - timedelta(days=TRASH_DAYS)
+    old = set(trash.loc[trash["deleted_at"] < limit, "batch_id"])
+    if not old:
+        return 0
+    sheet = _sheet(TRASH)
+    rows = [i for i, v in enumerate(sheet.col_values(1), start=1) if i > 1 and v in old]
+    _delete_rows(sheet, rows)
     _invalidate()
     return len(rows)
 
