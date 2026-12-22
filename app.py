@@ -14,9 +14,27 @@ import streamlit as st
 import classifier as cl
 import i18n
 import import_ui
+import insights
 import sheets
+import theme
+from i18n import t
 
-st.set_page_config(page_title="Finanzas personales", page_icon="💰", layout="wide")
+# Language: the browser's the first time, then whatever the sidebar selector says.
+if "lang" not in st.session_state:
+    st.session_state["lang"] = i18n.detect_language(getattr(st.context, "locale", None))
+i18n.set_lang(st.session_state["lang"])
+
+st.set_page_config(page_title=t("Personal finance"), page_icon="💰", layout="wide")
+st.sidebar.selectbox("Language / Idioma", list(i18n.LANGUAGES), format_func=i18n.LANGUAGES.get, key="lang")
+
+# Look: the system's light/dark the first time, then the sidebar choice (dark or light glass).
+native_theme = getattr(getattr(st.context, "theme", None), "type", None)
+if "theme" not in st.session_state:
+    st.session_state["theme"] = native_theme if native_theme in theme.THEMES else "dark"
+st.sidebar.radio(t("Theme"), theme.THEMES, horizontal=True, key="theme",
+                 format_func=lambda n: t("Dark") if n == "dark" else t("Light"))
+look = st.session_state["theme"]
+st.markdown(f"<style>{theme.css(look, native_theme)}</style>", unsafe_allow_html=True)
 
 
 def money(x: float) -> str:
@@ -27,21 +45,19 @@ def month_name(period: pd.Period) -> str:
     return f"{i18n.month_short(period.month)} {period.year}"
 
 
-# Medium gray readable in both themes (budget mark, zero line).
-# The series colors come from the active theme (chartCategoricalColors in config.toml).
-NEUTRAL = "#8a8a8a"
+PALETTE = theme.palette(st.session_state.get("theme", "dark"))
 
 
 # ---------------------------------------------------------------------------
 # No credentials: show instructions and stop
 # ---------------------------------------------------------------------------
-st.title("💰 Finanzas personales")
+st.title("💰 " + t("Personal finance"))
 
 if not sheets.credentials_configured():
     st.warning(
-        "Falta conectar la hoja de Google. Rellena `.streamlit/secrets.toml` "
-        "con los datos del JSON de la cuenta de servicio (ver README.md).\n\n"
-        "Campos vacíos o con el valor de ejemplo: "
+        t("The Google Sheet is not connected. Fill in `.streamlit/secrets.toml` "
+          "with the data from the service account JSON (see README.md).")
+        + "\n\n" + t("Empty fields or fields with the example value: ")
         + ", ".join(f"`{c}`" for c in sheets.missing_fields())
     )
     st.stop()
@@ -49,9 +65,10 @@ if not sheets.credentials_configured():
 try:
     txns = sheets.read_transactions()
     budget_history = sheets.read_budget()
+    goals = sheets.read_goals()
 except Exception as e:  # wrong credentials, sheet not shared, no internet...
-    st.error(f"No se pudo leer la hoja de Google: {e}")
-    st.info("Revisa que compartiste la hoja con el correo de la cuenta de servicio (como Editor).")
+    st.error(t("Could not read the Google Sheet: {error}", error=e))
+    st.info(t("Check that you shared the sheet with the service account email (as Editor)."))
     st.stop()
 
 txns["month"] = txns["date"].dt.to_period("M")
@@ -72,13 +89,15 @@ elif "selected_month" not in st.session_state:
         else (months_with_data[0] if months_with_data else current_month)
     )
 available_months = sorted(set(months_with_data) | {current_month, st.session_state["selected_month"]}, reverse=True)
-month = st.sidebar.selectbox("Mes", available_months, format_func=month_name, key="selected_month")
-st.sidebar.caption("Datos guardados en Google Sheets.")
-st.sidebar.caption("🌗 Día / noche: menú ⋮ (arriba a la derecha) → Settings.")
-if st.sidebar.button("🔄 Recargar datos"):
+month = st.sidebar.selectbox(t("Month"), available_months, format_func=month_name, key="selected_month")
+st.sidebar.caption(t("Data stored in Google Sheets."))
+st.sidebar.caption(t("🌗 Light / dark: ⋮ menu (top right) → Settings."))
+if st.sidebar.button(t("🔄 Reload data")):
     sheets.read_transactions.clear()
     sheets.read_budget.clear()
     sheets.read_rules.clear()
+    sheets.read_goals.clear()
+    sheets.read_imports.clear()
     st.rerun()
 
 imported = txns.loc[txns["key"].astype(str) != "", "date"]  # the ones that come from a PDF
@@ -94,10 +113,11 @@ savings = income - expenses
 budget = sheets.budget_for_month(budget_history, month)  # in force in the chosen month
 total_budget = budget["amount"].sum()
 
-# Changing `default` renews the element: that is how the "Ver resumen" button of Import opens this tab.
-tab_summary, tab_add, tab_import, tab_txns, tab_budget = st.tabs(
-    ["📊 Resumen", "➕ Registrar", "📥 Importar", "📋 Movimientos", "🎯 Presupuesto"],
-    default="📊 Resumen" if st.session_state.pop("open_summary", False) else None,
+# Changing `default` renews the element: that is how the "View summary" button of Import opens this tab.
+TAB_NAMES = [t("📊 Summary"), t("➕ Add"), t("📥 Import"), t("📋 Transactions"), t("🎯 Budget"), t("🏆 Goals")]
+tab_summary, tab_add, tab_import, tab_txns, tab_budget, tab_goals = st.tabs(
+    TAB_NAMES,
+    default=TAB_NAMES[0] if st.session_state.pop("open_summary", False) else None,
 )
 
 # ---------------------------------------------------------------------------
@@ -107,38 +127,36 @@ with tab_summary:
     st.subheader(month_name(month))
     if last_bank_date is not None:
         days = (today - last_bank_date).days
-        st.caption(
-            f"🏦 Datos del banco al **{last_bank_date:%d/%m/%Y}** "
-            + ("(hoy)" if days == 0 else f"(hace {days} día{'s' if days != 1 else ''})")
-            + " · último movimiento importado de un estado de cuenta."
-        )
+        ago = (t("(today)") if days == 0 else t("({n} day ago)", n=days) if days == 1
+               else t("({n} days ago)", n=days))
+        st.caption(t("🏦 Bank data as of **{date}** {ago} · latest transaction imported from a statement.",
+                     date=f"{last_bank_date:%d/%m/%Y}", ago=ago))
     else:
-        st.caption("🏦 Aún no has importado ningún estado de cuenta.")
-    c1, c2, c3, c4, c5, c6 = st.columns(6)
-    c1.metric("Ingresos", money(income))
-    c2.metric("Ahorros utilizados", money(used_savings),
-              help="Dinero que pasaste de tus otras cuentas a la principal (para compras grandes). "
-                   "No cuenta como ingreso ni cambia el Ahorro del mes.")
-    c3.metric("Gastos totales", money(expenses))
-    c4.metric("Gastos fijos", money(fixed))
-    c5.metric("Gastos variables", money(variable))
-    savings_rate = f"{savings / income:.0%} de los ingresos" if income else None
-    c6.metric("Ahorro", money(savings), delta=savings_rate, delta_color="off",
-              help="Ingresos − Gastos totales del mes. No suma los ahorros utilizados "
-                   "ni cuenta las transferencias entre tus cuentas.")
+        st.caption(t("🏦 You have not imported any bank statement yet."))
+    st.markdown(theme.totals(
+        look, income=money(income), used_savings=money(used_savings), expenses=money(expenses),
+        fixed=money(fixed), variable=money(variable), savings=money(savings),
+        savings_share=(savings / income) if income else None,
+    ), unsafe_allow_html=True)
 
     if total_budget:
         used = expenses / total_budget
-        st.progress(
-            min(used, 1.0),
-            text=f"Presupuesto: {money(expenses)} de {money(total_budget)} ({used:.0%})"
-            + ("  ⚠️ Excedido" if used > 1 else ""),
-        )
+        st.markdown(theme.budget_bar(
+            look,
+            t("Budget: {spent} of {total} ({pct})", spent=money(expenses), total=money(total_budget), pct=f"{used:.0%}")
+            + ("  " + t("⚠️ Exceeded") if used > 1 else ""),
+            used,
+        ), unsafe_allow_html=True)
+
+    pace = insights.month_pace(month, today, expenses=expenses, fixed=fixed, variable=variable,
+                               total_budget=total_budget)
+    if pace:
+        st.markdown(theme.pace_card(look, pace, money), unsafe_allow_html=True)
 
     # --- Chart: spending and savings per month (last 12 months) ---
-    st.markdown("#### Gastos y ahorro por mes")
+    st.markdown("#### " + t("Expenses and savings per month"))
     if txns.empty:
-        st.info("Aún no hay movimientos. Registra el primero en la pestaña ➕ Registrar.")
+        st.info(t("There are no transactions yet. Add the first one in the ➕ Add tab."))
     else:
         per_month = (
             txns.pivot_table(index="month", columns="type", values="amount", aggfunc="sum", fill_value=0)
@@ -147,100 +165,76 @@ with tab_summary:
             .tail(12)
         )
         per_month["Savings"] = per_month[cl.INCOME] - per_month[cl.EXPENSE]
+        L_EXPENSES, L_SAVINGS = t("Expenses"), t("Savings")
         table = pd.DataFrame({
-            "Mes": [month_name(p) for p in per_month.index],
-            "order": range(len(per_month)),
-            "Ingresos": per_month[cl.INCOME].values,
-            "Gastos": per_month[cl.EXPENSE].values,
-            "Ahorro": per_month["Savings"].values,
+            "month": [month_name(p) for p in per_month.index],
+            "income": per_month[cl.INCOME].values,
+            "expenses": per_month[cl.EXPENSE].values,
+            "savings": per_month["Savings"].values,
         })
-        long = table.melt(id_vars=["Mes", "order"], value_vars=["Gastos", "Ahorro"],
-                          var_name="Serie", value_name="Monto")
+        long = (table.melt(id_vars="month", value_vars=["expenses", "savings"], var_name="series", value_name="amount")
+                .assign(series=lambda d: d["series"].map({"expenses": L_EXPENSES, "savings": L_SAVINGS})))
 
-        month_order = list(table["Mes"])
+        month_order = list(table["month"])
+        series_order = [L_EXPENSES, L_SAVINGS]
         bars = (
             alt.Chart(long)
             .mark_bar(cornerRadiusEnd=4, size=18)
             .encode(
-                x=alt.X("Mes:N", sort=month_order, title=None, axis=alt.Axis(labelAngle=0)),
-                xOffset=alt.XOffset("Serie:N", sort=["Gastos", "Ahorro"]),
-                y=alt.Y("Monto:Q", title=None, axis=alt.Axis(format="$,.0f")),
+                x=alt.X("month:N", sort=month_order, title=None, axis=alt.Axis(labelAngle=0)),
+                xOffset=alt.XOffset("series:N", sort=series_order),
+                y=alt.Y("amount:Q", title=None, axis=alt.Axis(format="$,.0f")),
                 color=alt.Color(
-                    "Serie:N",
-                    sort=["Gastos", "Ahorro"],
-                    scale=alt.Scale(domain=["Gastos", "Ahorro"]),
+                    "series:N",
+                    sort=series_order,
+                    scale=alt.Scale(domain=series_order, range=[PALETTE["exp"], PALETTE["sav"]]),
                     legend=alt.Legend(orient="top", title=None),
                 ),
                 tooltip=[
-                    alt.Tooltip("Mes:N"),
-                    alt.Tooltip("Serie:N"),
-                    alt.Tooltip("Monto:Q", format="$,.2f"),
+                    alt.Tooltip("month:N", title=t("Month")),
+                    alt.Tooltip("series:N", title=t("Series")),
+                    alt.Tooltip("amount:Q", title=t("Amount"), format="$,.2f"),
                 ],
             )
         )
-        zero = alt.Chart(pd.DataFrame({"y": [0]})).mark_rule(color=NEUTRAL).encode(y="y:Q")
-        st.altair_chart((bars + zero).properties(height=320), width="stretch")
+        zero = alt.Chart(pd.DataFrame({"y": [0]})).mark_rule(color=PALETTE["grid"]).encode(y="y:Q")
+        st.altair_chart(theme.chart_config((bars + zero).properties(height=320), look), width="stretch")
 
-        with st.expander("Ver tabla"):
+        with st.expander(t("View table")):
             st.dataframe(
-                table.drop(columns="order"),
+                table,
                 hide_index=True,
                 width="stretch",
-                column_config={c: st.column_config.NumberColumn(format="dollar")
-                               for c in ["Ingresos", "Gastos", "Ahorro"]},
+                column_config={
+                    "month": t("Month"),
+                    "income": st.column_config.NumberColumn(t("Income"), format="dollar"),
+                    "expenses": st.column_config.NumberColumn(L_EXPENSES, format="dollar"),
+                    "savings": st.column_config.NumberColumn(L_SAVINGS, format="dollar"),
+                },
             )
 
     # --- Spending of the month by category vs budget ---
-    st.markdown("#### Gastos del mes por categoría")
+    st.markdown("#### " + t("Expenses of the month by category"))
     by_category = month_expenses.groupby("category", as_index=False)["amount"].sum()
-    comp = budget.rename(columns={"amount": "Presupuesto"}).merge(
-        by_category.rename(columns={"amount": "Gastado"}), on="category", how="outer"
+    comp = budget.rename(columns={"amount": "budget"}).merge(
+        by_category.rename(columns={"amount": "spent"}), on="category", how="outer"
     ).fillna(0)
     if comp.empty:
-        st.caption("Sin gastos ni presupuesto para este mes.")
+        st.caption(t("No expenses or budget for this month."))
     else:
-        comp["Restante"] = comp["Presupuesto"] - comp["Gastado"]
-        comp["Estado"] = comp.apply(
-            lambda r: "—" if r["Presupuesto"] == 0
-            else ("⚠️ Excedido" if r["Gastado"] > r["Presupuesto"] else "✅ Dentro"),
-            axis=1,
-        )
-        comp = comp.sort_values("Gastado", ascending=False).rename(columns={"category": "Categoría"})
+        comp = comp.sort_values("spent", ascending=False)
+        st.markdown(theme.category_rows(look, comp.to_dict("records"), money), unsafe_allow_html=True)
 
-        base = alt.Chart(comp).encode(
-            y=alt.Y("Categoría:N", sort=list(comp["Categoría"]), title=None),
-            tooltip=[
-                alt.Tooltip("Categoría:N"),
-                alt.Tooltip("Gastado:Q", format="$,.2f"),
-                alt.Tooltip("Presupuesto:Q", format="$,.2f"),
-                alt.Tooltip("Restante:Q", format="$,.2f"),
-            ],
-        )
-        spent = base.transform_calculate(series="'Gastado'").mark_bar(cornerRadiusEnd=4, size=14).encode(
-            x=alt.X("Gastado:Q", title=None, axis=alt.Axis(format="$,.0f")),
-            color=alt.Color("series:N", legend=None),
-        )
-        cap = base.transform_filter("datum.Presupuesto > 0").mark_tick(
-            color=NEUTRAL, thickness=2, size=22
-        ).encode(x="Presupuesto:Q")
-        st.altair_chart(
-            (spent + cap).properties(height=max(120, 34 * len(comp))),
-            width="stretch",
-        )
-        st.caption("Barra = gastado este mes · Marca gris = presupuesto de la categoría")
-        st.dataframe(
-            comp,
-            hide_index=True,
-            width="stretch",
-            column_config={c: st.column_config.NumberColumn(format="dollar")
-                           for c in ["Presupuesto", "Gastado", "Restante"]},
-        )
+    trends = insights.category_trends(txns, month)
+    if trends:
+        st.markdown("#### " + t("Compared with previous months"))
+        st.markdown(theme.trend_rows(look, trends, money, in_progress=month == current_month), unsafe_allow_html=True)
 
 # ---------------------------------------------------------------------------
 # Add entry
 # ---------------------------------------------------------------------------
 with tab_add:
-    kind = st.radio("Tipo", [cl.EXPENSE, cl.INCOME], horizontal=True,
+    kind = st.radio(t("Type"), [cl.EXPENSE, cl.INCOME], horizontal=True,
                     format_func=lambda c: i18n.label("type", c))
     if kind == cl.EXPENSE:
         cats = sorted(set(i18n.expense_categories()) | set(budget_history["category"])
@@ -250,28 +244,28 @@ with tab_add:
 
     with st.form("new_entry", clear_on_submit=True):
         c1, c2 = st.columns(2)
-        entry_date = c1.date_input("Fecha", value=today, format="DD/MM/YYYY")
-        amount = c2.number_input("Monto", min_value=0.0, step=1.0, format="%.2f")
+        entry_date = c1.date_input(t("Date"), value=today, format="DD/MM/YYYY")
+        amount = c2.number_input(t("Amount"), min_value=0.0, step=1.0, format="%.2f")
         c3, c4 = st.columns(2)
-        category = c3.selectbox("Categoría", cats, accept_new_options=True,
-                                help="Puedes escribir una categoría nueva.")
-        cost_class = (c4.radio("Clase", [cl.VARIABLE, cl.FIXED], horizontal=True,
+        category = c3.selectbox(t("Category"), cats, accept_new_options=True,
+                                help=t("You can type a new category."))
+        cost_class = (c4.radio(t("Class"), [cl.VARIABLE, cl.FIXED], horizontal=True,
                                format_func=lambda c: i18n.label("class", c),
-                               help="Fijo: se repite cada mes (renta, internet...). "
-                                    "Variable: cambia (comida, salidas...).")
+                               help=t("Fixed: repeats every month (rent, internet...). "
+                                      "Variable: changes (food, going out...)."))
                       if kind == cl.EXPENSE else cl.NO_CLASS)
-        description = st.text_input("Descripción (opcional)")
-        if st.form_submit_button("Guardar", type="primary"):
+        description = st.text_input(t("Description (optional)"))
+        if st.form_submit_button(t("Save"), type="primary"):
             if amount <= 0:
-                st.error("El monto debe ser mayor que 0.")
+                st.error(t("The amount must be greater than 0."))
             elif not category:
-                st.error("Elige una categoría.")
+                st.error(t("Choose a category."))
             else:
                 sheets.add_transactions([{
                     "date": entry_date, "type": kind, "cost_class": cost_class, "category": category,
                     "description": description, "amount": amount,
                 }])
-                st.toast(f"{i18n.label('type', kind)} de {money(amount)} guardado ✅")
+                st.toast(t("{type} of {amount} saved ✅", type=i18n.label("type", kind), amount=money(amount)))
                 st.rerun()
 
     # Copy the fixed expenses of the previous month into the selected month
@@ -280,13 +274,13 @@ with tab_add:
     previous_fixed = txns[(txns["month"] == previous) & (txns["type"] == cl.EXPENSE)
                           & (txns["cost_class"] == cl.FIXED)]
     already_has_fixed = not month_expenses[month_expenses["cost_class"] == cl.FIXED].empty
-    st.markdown(f"**Gastos fijos de {month_name(previous)} → {month_name(month)}**")
+    st.markdown("**" + t("Fixed expenses of {previous} → {month}", previous=month_name(previous), month=month_name(month)) + "**")
     if previous_fixed.empty:
-        st.caption(f"No hay gastos fijos en {month_name(previous)} para copiar.")
+        st.caption(t("There are no fixed expenses in {previous} to copy.", previous=month_name(previous)))
     else:
-        st.caption(f"{len(previous_fixed)} gastos fijos por {money(previous_fixed['amount'].sum())}."
-                   + (" Este mes ya tiene gastos fijos: revisa que no se dupliquen." if already_has_fixed else ""))
-        if st.button("Copiar gastos fijos"):
+        st.caption(t("{n} fixed expenses totaling {total}.", n=len(previous_fixed), total=money(previous_fixed["amount"].sum()))
+                   + (" " + t("This month already has fixed expenses: check they are not duplicated.") if already_has_fixed else ""))
+        if st.button(t("Copy fixed expenses")):
             last_day = month.days_in_month
             sheets.add_transactions([
                 {
@@ -296,7 +290,7 @@ with tab_add:
                 }
                 for r, d in zip(previous_fixed.itertuples(), previous_fixed["date"])
             ])
-            st.toast("Gastos fijos copiados ✅")
+            st.toast(t("Fixed expenses copied ✅"))
             st.rerun()
 
 # ---------------------------------------------------------------------------
@@ -308,28 +302,27 @@ with tab_import:
         sorted(set(i18n.expense_categories()) | set(i18n.income_categories()) | set(budget_history["category"])),
         money,
         month_name,
+        list(goals["name"]),
     )
 
 # ---------------------------------------------------------------------------
 # Transactions of the month
 # ---------------------------------------------------------------------------
 with tab_txns:
-    st.subheader(f"Movimientos de {month_name(month)}")
+    st.subheader(t("Transactions of {month}", month=month_name(month)))
     if month_txns.empty:
-        st.caption("No hay movimientos este mes.")
+        st.caption(t("There are no transactions this month."))
     else:
         view = month_txns.sort_values("date", ascending=False)
-        st.caption(
-            "Puedes corregir **tipo, clase y categoría** directamente en la tabla. "
-            "La fecha, la descripción y el monto no se pueden cambiar."
-        )
+        st.caption(t("You can fix **type, class and category** directly in the table. "
+                     "Date, description and amount cannot be changed."))
         editable = ["type", "cost_class", "category"]
         edit_cats = sorted(
             set(i18n.expense_categories()) | set(i18n.income_categories()) | set(i18n.suggested_categories())
             | set(budget_history["category"]) | set(txns["category"].astype(str)) - {""}
         )
-        with st.expander("➕ Categoría nueva"):
-            new_category = st.text_input("Nombre (aparece en la lista de categorías)", key="txn_new_category")
+        with st.expander(t("➕ New category")):
+            new_category = st.text_input(t("Name (appears in the category list)"), key="txn_new_category")
         if new_category.strip():
             edit_cats = sorted(set(edit_cats) | {new_category.strip()})
         edit_round = st.session_state.get("txn_edit_n", 0)  # bumping it resets the table after saving
@@ -344,12 +337,12 @@ with tab_txns:
             width="stretch",
             disabled=["date", "description", "amount"],
             column_config={
-                "date": st.column_config.DateColumn("Fecha", format="DD/MM/YYYY"),
-                "type": st.column_config.SelectboxColumn("Tipo", options=i18n.labels("type", cl.TYPES), required=True),
-                "cost_class": st.column_config.SelectboxColumn("Clase", options=i18n.labels("class", cl.CLASSES), required=True),
-                "category": st.column_config.SelectboxColumn("Categoría", options=edit_cats, required=True),
-                "description": "Descripción",
-                "amount": st.column_config.NumberColumn("Monto", format="dollar"),
+                "date": st.column_config.DateColumn(t("Date"), format="DD/MM/YYYY"),
+                "type": st.column_config.SelectboxColumn(t("Type"), options=i18n.labels("type", cl.TYPES), required=True),
+                "cost_class": st.column_config.SelectboxColumn(t("Class"), options=i18n.labels("class", cl.CLASSES), required=True),
+                "category": st.column_config.SelectboxColumn(t("Category"), options=edit_cats, required=True),
+                "description": t("Description"),
+                "amount": st.column_config.NumberColumn(t("Amount"), format="dollar"),
             },
         )
         changes = []
@@ -362,17 +355,17 @@ with tab_txns:
                                 "description": view.loc[i, "description"], "key": view.loc[i, "key"],
                                 "amount": view.loc[i, "amount"]})
         if changes:
-            st.info(f"{len(changes)} movimiento(s) con cambios sin guardar.")
+            st.info(t("{n} transaction(s) with unsaved changes.", n=len(changes)))
             if any(c["type"] != cl.EXPENSE and c["amount"] < 0 for c in changes):
-                st.warning("Un reembolso (monto negativo) cambiado a Ingreso o Transferencia seguirá siendo negativo.")
+                st.warning(t("A refund (negative amount) changed to Income or Transfer will stay negative."))
             remember = st.checkbox(
-                "Recordar para los próximos estados de cuenta",
-                help="Actualiza la regla aprendida de ese comercio (solo para movimientos importados), "
-                     "así el próximo estado ya viene bien clasificado.",
+                t("Remember for the next statements"),
+                help=t("Updates the learned rule for that merchant (imported transactions only), "
+                       "so the next statement comes already classified."),
             )
             if any(not c["category"] for c in changes):
-                st.error("Todos los movimientos necesitan categoría.")
-            elif st.button("Guardar cambios", type="primary"):
+                st.error(t("All transactions need a category."))
+            elif st.button(t("Save changes"), type="primary"):
                 sheets.update_transactions(changes)
                 if remember:
                     new_rules = [
@@ -383,31 +376,29 @@ with tab_txns:
                     if new_rules:
                         sheets.save_rules(new_rules)
                 st.session_state["txn_edit_n"] = edit_round + 1
-                st.toast(f"{len(changes)} movimiento(s) actualizado(s) ✅")
+                st.toast(t("{n} transaction(s) updated ✅", n=len(changes)))
                 st.rerun()
-        with st.expander("🗑️ Borrar un movimiento"):
+        with st.expander(t("🗑️ Delete a transaction")):
             options = {
                 r.id: f"{r.date:%d/%m} · {i18n.label('type', r.type)} · {r.category} · {money(r.amount)}"
                       + (f" · {r.description}" if r.description else "")
                 for r in view.itertuples()
             }
-            chosen = st.selectbox("Movimiento", list(options), format_func=options.get)
-            if st.button("Borrar", type="secondary"):
+            chosen = st.selectbox(t("Transaction"), list(options), format_func=options.get)
+            if st.button(t("Delete"), type="secondary"):
                 sheets.delete_transaction(chosen)
-                st.toast("Movimiento borrado")
+                st.toast(t("Transaction deleted"))
                 st.rerun()
 
 # ---------------------------------------------------------------------------
 # Budget
 # ---------------------------------------------------------------------------
 with tab_budget:
-    st.subheader(f"Presupuesto de {month_name(month)}")
-    st.caption(
-        "Elige al guardar: **desde este mes en adelante** (hasta que lo vuelvas a cambiar) o "
-        "**solo para este mes** (un extra puntual; el mes siguiente vuelve a su valor). "
-        "Los meses anteriores conservan su presupuesto. Añade filas con el + de abajo; "
-        "para quitar una categoría, borra su fila."
-    )
+    st.subheader(t("Budget of {month}", month=month_name(month)))
+    st.caption(t("When saving, choose: **from this month on** (until you change it again) or "
+                 "**only for this month** (a one-off extra; next month goes back to its value). "
+                 "Earlier months keep their budget. Add rows with the + below; "
+                 "to remove a category, delete its row."))
     initial = budget if not budget_history.empty else pd.DataFrame(
         {"category": i18n.expense_categories(), "amount": [0.0] * len(i18n.expense_categories())}
     )
@@ -418,33 +409,84 @@ with tab_budget:
         hide_index=True,
         width="stretch",
         column_config={
-            "category": st.column_config.TextColumn("Categoría", required=True),
-            "amount": st.column_config.NumberColumn("Monto mensual", min_value=0, format="dollar"),
+            "category": st.column_config.TextColumn(t("Category"), required=True),
+            "amount": st.column_config.NumberColumn(t("Monthly amount"), min_value=0, format="dollar"),
         },
     )
-    st.metric("Total presupuestado", money(pd.to_numeric(edited_budget["amount"], errors="coerce").fillna(0).sum()))
+    st.metric(t("Total budgeted"), money(pd.to_numeric(edited_budget["amount"], errors="coerce").fillna(0).sum()))
     with st.container(horizontal=True):
-        from_here = st.button(f"Guardar desde {month_name(month)}", type="primary",
-                              help="Aplica a este mes y a los siguientes.")
-        only_month = st.button(f"Solo para {month_name(month)}",
-                               help="Aplica solo a este mes; el siguiente vuelve al valor que tenía.")
+        from_here = st.button(t("Save from {month}", month=month_name(month)), type="primary",
+                              help=t("Applies to this month and the following ones."))
+        only_month = st.button(t("Only for {month}", month=month_name(month)),
+                               help=t("Applies to this month only; the next one goes back to the value it had."))
     if from_here or only_month:
         n = sheets.save_budget(month, edited_budget, only_this_month=only_month)
-        st.toast(f"Presupuesto guardado: {n} categoría(s) cambiada(s) ✅" if n else "No había cambios")
+        st.toast(t("Budget saved: {n} category(ies) changed ✅", n=n) if n else t("There were no changes"))
         st.rerun()
 
     if not budget_history.empty:
-        with st.expander("🕑 Historial de cambios"):
+        with st.expander(t("🕑 Change history")):
             history = budget_history.sort_values(["since", "category"], ascending=[False, True]).copy()
             history["since"] = history["since"].map(
-                lambda d: "Desde siempre" if not d else month_name(pd.Period(d, "M"))
+                lambda d: t("Always") if not d else month_name(pd.Period(d, "M"))
             )
             st.dataframe(
                 history[["since", "category", "amount"]],
                 hide_index=True,
                 width="stretch",
                 column_config={
-                    "since": "Desde", "category": "Categoría",
-                    "amount": st.column_config.NumberColumn("Monto", format="dollar"),
+                    "since": t("Since"), "category": t("Category"),
+                    "amount": st.column_config.NumberColumn(t("Amount"), format="dollar"),
                 },
             )
+
+# ---------------------------------------------------------------------------
+# Savings goals
+# ---------------------------------------------------------------------------
+with tab_goals:
+    st.subheader(t("Savings goals"))
+    st.caption(t("A deposit counts when its category is the goal's name (type Transfer): choose it when you "
+                 "import a statement or edit a transaction. A withdrawal uses type Used savings with the goal as "
+                 "category. Use a name that no expense category has."))
+    progress = [insights.goal_progress(g, txns, today) for g in goals.to_dict("records")]
+    if progress:
+        st.markdown(theme.goals_summary(
+            look,
+            saved=money(sum(g["saved"] for g in progress)),
+            target=money(sum(g["target"] for g in progress)),
+            this_month=money(insights.saved_in_month(txns, list(goals["name"]), month)),
+        ), unsafe_allow_html=True)
+        st.markdown(theme.goal_cards(look, progress, money, month_name), unsafe_allow_html=True)
+    else:
+        st.info(t("You have no goals yet. Add the first one in the table below."))
+
+    st.markdown("#### " + t("Edit goals"))
+    goals_round = st.session_state.get("goals_edit_n", 0)
+    table = goals.copy()
+    table["deadline"] = table["deadline"].map(lambda d: pd.to_datetime(d).date() if d else None)
+    edited_goals = st.data_editor(
+        table, key=f"goals_{goals_round}", num_rows="dynamic", hide_index=True, width="stretch",
+        column_config={
+            "name": st.column_config.TextColumn(t("Goal"), required=True),
+            "target": st.column_config.NumberColumn(t("Target"), min_value=0, format="dollar"),
+            "saved_before": st.column_config.NumberColumn(
+                t("Already saved"), min_value=0, format="dollar",
+                help=t("What you had saved before using the app. Deposits made from now on are added to it.")),
+            "deadline": st.column_config.DateColumn(t("Deadline (optional)"), format="DD/MM/YYYY"),
+            "emergency": st.column_config.CheckboxColumn(
+                t("Emergency fund"), help=t("Shows how many months of your expenses it covers.")),
+        },
+    )
+    if st.button(t("Save goals"), type="primary"):
+        names = [str(n).strip() for n in edited_goals["name"].dropna() if str(n).strip()]
+        expense_names = set(txns.loc[txns["type"] == cl.EXPENSE, "category"]) | set(budget_history["category"])
+        if len(set(names)) != len(names):
+            st.error(t("Two goals have the same name."))
+        elif set(names) & expense_names:
+            st.error(t("These names are already expense categories: {names}. Choose another name.",
+                       names=", ".join(sorted(set(names) & expense_names))))
+        else:
+            n = sheets.save_goals(edited_goals)
+            st.session_state["goals_edit_n"] = goals_round + 1
+            st.toast(t("{n} goal(s) saved ✅", n=n))
+            st.rerun()

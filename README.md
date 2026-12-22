@@ -14,8 +14,6 @@
 
 <sub>Screenshot with sample data. It shows in light or dark mode depending on your GitHub theme.</sub>
 
-> **Note:** the app interface and the Google Sheet are currently in Spanish. An English / Spanish language switch is being added.
-
 ---
 
 ## What is it for?
@@ -36,7 +34,11 @@ Your data stays **yours and readable**: it lives in a Google Sheet in your own D
 | | |
 |---|---|
 | 📊 **Monthly summary** | Income, savings used, total / fixed / variable spending, savings and savings rate for the month, plus the date up to which the bank data goes. Opens on the last closed month. |
-| 💳 **Savings used** | Money you move from your other accounts into the main one to cover big purchases is shown separately: it does not count as income and does not change the month's savings. Transfers out to your other accounts are stored as "Envío a otra cuenta" (transfer to another account). |
+| 💳 **Savings used** | Money you move from your other accounts into the main one to cover big purchases is shown separately: it does not count as income and does not change the month's savings. Transfers out to your other accounts are stored under their own category ("Sent to another account") and count as neither income nor expense. |
+| ⏱️ **Month pace** | For the month in progress: how much you can still spend per day to stay within the budget, and where the month will close at the current pace. |
+| 🔎 **Comparison with earlier months** | Each category against the average of the previous three months, and your savings against your usual savings. |
+| 🏆 **Savings goals** | Goals with a target, optional deadline and what you already had saved. A goal is a category: choose it when you import a statement and the transfer counts as a deposit. Shows progress, the month you will reach it at your pace, what you need per month for the deadline, and, for an emergency fund, how many months of expenses it covers. |
+| ↩️ **Undo an import** | Every import is logged and can be undone in one click (it deletes only the transactions that import added). |
 | 📈 **Charts** | Spending and savings for the last 12 months, and spending per category compared with the budget. |
 | ➕ **Quick entry** | A form to add income and expenses, with your own categories. |
 | 🔁 **Recurring fixed expenses** | Copy last month's fixed expenses into the current month in one click. |
@@ -44,8 +46,9 @@ Your data stays **yours and readable**: it lives in a Google Sheet in your own D
 | 📥 **Bank statement import** | Upload a Banco General (Panama) PDF: it checks that the balances add up, skips what was already imported, learns your categories as rules and lets you review with ✅ before saving. Transfers between your own accounts count as neither income nor expense. For now it only reads **Banco General (Panama)** statements. |
 | ✨ **AI suggestions** *(optional)* | With an Anthropic API key, Claude proposes the category for new merchants. It only receives masked descriptions, and what you approve becomes a rule for next time. Without a key everything works the same with rules and by hand. |
 | 📋 **Movements** | A list per month where you can fix type, class and category (amount, date and description stay untouched), remember the fix as a rule for future statements, and delete. |
-| 🖥️ **As a desktop app** *(Windows)* | A shortcut opens the app in its own window, with the server hidden, and shuts it down when you close it. |
-| 🌗 **Light / dark mode** | Follows the system theme or can be switched manually. |
+| 🖥️ **As a desktop app** *(Windows)* | A shortcut opens the app in its own native window (no browser), with the server hidden, and shuts it down when you close it. |
+| 🌐 **English / Spanish** | The interface opens in your browser's language (Spanish if it is Spanish, English otherwise) and you can switch it from the sidebar at any time. Your data is not translated: categories stay as you wrote them. |
+| 🪟 **Glass design, light and dark** | Translucent glass cards over a soft color background, in a dark and a light version. It starts with your system's theme and you can switch it from the sidebar at any time. |
 
 ## How it works
 
@@ -59,7 +62,7 @@ flowchart LR
 ```
 
 - **Interface:** [Streamlit](https://streamlit.io) in Python, with charts built in [Altair](https://altair-viz.github.io).
-- **Data:** a Google Sheet with three tabs (`Transactions`, `Budget` and `Rules`), which the app creates automatically the first time. A sheet from an earlier Spanish version (`Movimientos`, `Presupuesto`, `Reglas`) is migrated automatically on first open; the original tabs are kept as `backup_<name>_<date>`.
+- **Data:** a Google Sheet with five tabs (`Transactions`, `Budget`, `Rules`, `Goals` and `Imports`), which the app creates automatically the first time. A sheet from an earlier Spanish version (`Movimientos`, `Presupuesto`, `Reglas`) is migrated automatically on first open; the original tabs are kept as `backup_<name>_<date>`.
 - **Access:** a Google *service account* with editor permission **only on that sheet**. The app has no access to the rest of your Drive.
 
 ## Getting started
@@ -113,7 +116,7 @@ streamlit run app.py
 
 The app opens at <http://localhost:8501>.
 
-**On Windows, as an app:** run `powershell -ExecutionPolicy Bypass -File .\create-shortcut.ps1` once. It creates the "Personal Finance" shortcut on the Desktop and in the Start menu: it opens the app in its own window (Edge or Chrome) and shuts the server down when you close it. Its log is kept in `%LOCALAPPDATA%\PersonalFinance\server.log`.
+**On Windows, as an app:** run `powershell -ExecutionPolicy Bypass -File .\create-shortcut.ps1` once. It creates the "Personal Finance" shortcut on the Desktop and in the Start menu: it opens the app in its own window (no browser involved) and shuts the server down when you close it. This needs one extra package: `pip install -r requirements-desktop.txt`. Its log is kept in `%LOCALAPPDATA%\PersonalFinance\server.log`.
 
 **AI suggestions (optional):** add `anthropic_api_key` (and, if you want, `anthropic_model`) to `secrets.toml`, or set the `ANTHROPIC_API_KEY` environment variable.
 
@@ -133,15 +136,20 @@ Every `git push` to `main` updates the deployed app automatically.
 ├── app.py                         # Interface: summary, entry, movements and budget
 ├── sheets.py                      # Reading and writing Google Sheets
 ├── import_ui.py                    # Import tab: review and save
+├── insights.py                    # Month pace, trends and goal progress
+├── theme.py                       # Glass look: palettes, CSS and cards
+├── i18n.py                        # English / Spanish texts and language detection
 ├── parser_bg.py                   # Banco General PDF reader (with balance validation)
 ├── classifier.py                   # Learned rules + built-in rules
 ├── llm.py                         # Category suggestions with Claude (optional) and data masking
 ├── tests/                         # python -m unittest discover tests
-├── launch.bat                     # Desktop launcher (Windows)
-├── launch-hidden.vbs              # Same, without a console window
+├── desktop.py                     # Desktop launcher: server + native window (Windows)
+├── launch.bat                     # Runs desktop.py showing errors in a console
+├── launch-hidden.vbs              # Runs desktop.py without a console window
 ├── create-shortcut.ps1            # Creates the shortcut and uses assets/icon.ico
 ├── assets/ · docs/                # Icon and README screenshots
 ├── requirements.txt
+├── requirements-desktop.txt       # Only for the desktop window (pywebview)
 └── .streamlit/
     ├── config.toml                # Light and dark themes
     └── secrets.toml.example       # Credentials template
@@ -154,6 +162,8 @@ Every `git push` to `main` updates the deployed app automatically.
 | `Transactions` | `id`, `date` (YYYY-MM-DD), `type` (Expense / Income / Used savings / Transfer; "Used savings" is money coming in from your other accounts and does not count as income), `cost_class` (Fixed / Variable), `category`, `description`, `amount`, `key` (identifies what was imported from a PDF) |
 | `Rules` | `pattern` (text the description must contain), `type`, `cost_class`, `category` |
 | `Budget` | `category`, `amount` (monthly), `since` (YYYY-MM; empty = always) |
+| `Goals` | `name` (also the category that records its deposits), `target`, `saved_before`, `deadline` (YYYY-MM-DD, optional), `emergency` (`yes` for an emergency fund) |
+| `Imports` | `id`, `imported_at`, `file`, `period`, `count`, `keys` (the transactions each import added, used to undo it) |
 
 The budget keeps its history: each row says from which month an amount applies, so changing it never alters earlier months.
 

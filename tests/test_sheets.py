@@ -1,6 +1,7 @@
 """sheets.py with fake sheets (never touches Google)."""
 
 import copy
+from datetime import date
 import sys
 import unittest
 from pathlib import Path
@@ -183,6 +184,77 @@ class MigrationTest(unittest.TestCase):
         wb = MigrationWorkbook([MigrationSheet("Transactions", 1, [sheets.TXN_COLS])])
         self.assertEqual(sheets.migrate_legacy_schema(wb), [])
         self.assertEqual(len(wb.tabs), 1)
+
+
+class GoalsAndImportsTest(unittest.TestCase):
+    def test_contiguous_ranges(self):
+        self.assertEqual(sheets._contiguous_ranges([9, 3, 4, 5]), [(3, 5), (9, 9)])
+        self.assertEqual(sheets._contiguous_ranges([]), [])
+
+    def test_save_goals_writes_clean_rows(self):
+        class Sheet:
+            cleared, updated = None, None
+
+            def batch_clear(self, ranges):
+                self.cleared = ranges
+
+            def update(self, rows, cell, value_input_option=None):
+                self.updated = (rows, cell)
+
+        sheet = Sheet()
+        table = pd.DataFrame([
+            {"name": " Trip ", "target": 1000, "saved_before": 200, "deadline": date(2027, 6, 30), "emergency": False},
+            {"name": "Cushion", "target": 5000, "saved_before": None, "deadline": None, "emergency": True},
+            {"name": "", "target": 5, "saved_before": 0, "deadline": None, "emergency": False},
+        ])
+        with mock.patch.object(sheets, "_sheet", return_value=sheet), mock.patch.object(sheets, "_invalidate"):
+            n = sheets.save_goals(table)
+        self.assertEqual(n, 2)
+        self.assertEqual(sheet.cleared, ["A2:E"])
+        self.assertEqual(sheet.updated, ([["Trip", 1000.0, 200.0, "2027-06-30", ""],
+                                          ["Cushion", 5000.0, 0.0, "", "yes"]], "A2"))
+
+    def test_undo_import_deletes_only_its_rows_bottom_first(self):
+        class TxnSheet:
+            id = 77
+
+            def col_values(self, col):
+                assert col == sheets.TXN_COLS.index("key") + 1
+                return ["key", "bg_a", "bg_b", "", "bg_c", "manual", "bg_other"]
+
+        class LogSheet:
+            deleted = None
+
+            def find(self, text, in_column=None):
+                return mock.Mock(row=3)
+
+            def delete_rows(self, row):
+                self.deleted = row
+
+        class Workbook:
+            body = None
+
+            def batch_update(self, body):
+                self.body = body
+
+        log = pd.DataFrame([{"id": "abc", "imported_at": "x", "file": "f.pdf", "period": "2026-11", "count": 3,
+                             "keys": ["bg_a", "bg_b", "bg_c"]}])
+        txn_sheet, log_sheet, workbook = TxnSheet(), LogSheet(), Workbook()
+        with mock.patch.object(sheets, "read_imports", return_value=log), \
+             mock.patch.object(sheets, "_sheet", side_effect=lambda name: txn_sheet if name == sheets.TRANSACTIONS else log_sheet), \
+             mock.patch.object(sheets, "_workbook", return_value=workbook), mock.patch.object(sheets, "_invalidate"):
+            removed = sheets.undo_import("abc")
+        self.assertEqual(removed, 3)
+        ranges = [r["deleteDimension"]["range"] for r in workbook.body["requests"]]
+        self.assertEqual([(r["startIndex"], r["endIndex"]) for r in ranges], [(4, 5), (1, 3)])
+        self.assertTrue(all(r["sheetId"] == 77 for r in ranges))
+        self.assertEqual(log_sheet.deleted, 3)
+
+    def test_undo_unknown_import_does_nothing(self):
+        log = pd.DataFrame(columns=["id", "imported_at", "file", "period", "count", "keys"])
+        with mock.patch.object(sheets, "read_imports", return_value=log), \
+             mock.patch.object(sheets, "_workbook", side_effect=AssertionError("must not touch the sheet")):
+            self.assertEqual(sheets.undo_import("nope"), 0)
 
 
 if __name__ == "__main__":
