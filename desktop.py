@@ -90,7 +90,16 @@ def set_window_icon() -> None:
         pass
 
 
+def set_app_identity() -> None:
+    """Give the process its own Windows identity so the taskbar shows our icon, not pythonw's."""
+    try:
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("PersonalFinance.Desktop")
+    except Exception:
+        pass
+
+
 def main() -> int:
+    set_app_identity()
     if already_running():
         return 0
     server = None if is_up() else start_server()
@@ -120,7 +129,7 @@ def main() -> int:
 
         # Private mode: each launch gets its own temporary web profile, so two launches (or a
         # leftover process) can never lock each other. Nothing needed is stored in the browser.
-        webview.start(lambda: (set_window_icon(), watchdog()))
+        webview.start(lambda: (set_window_icon(), watchdog()), icon=str(ROOT / "assets" / "icon.ico"))
     finally:
         if server is not None:
             subprocess.run(["taskkill", "/PID", str(server.pid), "/T", "/F"],
