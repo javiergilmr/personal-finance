@@ -44,7 +44,7 @@ def start_server() -> subprocess.Popen:
         python = python.with_name("python.exe")
     return subprocess.Popen(
         [str(python), "-m", "streamlit", "run", "app.py", "--server.headless", "true",
-         "--server.port", str(PORT), "--browser.gatherUsageStats", "false"],
+         "--server.address", "127.0.0.1", "--server.port", str(PORT), "--browser.gatherUsageStats", "false"],
         cwd=ROOT, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=LOG.open("w"),
         creationflags=subprocess.CREATE_NO_WINDOW,
     )

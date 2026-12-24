@@ -143,6 +143,8 @@ streamlit run app.py
 
 The app opens at <http://localhost:8501>.
 
+> **Security:** the app has no login, so it only listens on your own computer (`127.0.0.1`); other devices on your Wi-Fi cannot open it. Do not change this to `0.0.0.0` or expose the port to the internet: anyone who reaches the address would see your finances.
+
 **On Windows, as an app:** run `powershell -ExecutionPolicy Bypass -File .\create-shortcut.ps1` once. It creates the "Personal Finance" shortcut on the Desktop and in the Start menu: it opens the app in its own window (no browser involved) and shuts the server down when you close it. This needs one extra package: `pip install -r requirements-desktop.txt`. Its log is kept in `%LOCALAPPDATA%\PersonalFinance\server.log`.
 
 **AI suggestions (optional):** add `anthropic_api_key` (and, if you want, `anthropic_model`) to `secrets.toml`, or set the `ANTHROPIC_API_KEY` environment variable.

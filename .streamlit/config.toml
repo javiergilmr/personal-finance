@@ -30,3 +30,9 @@ chartCategoricalColors = ["#338ced", "#e76624", "#00a888", "#d28e05", "#e24d8b",
 
 [theme.dark.sidebar]
 backgroundColor = "#1a1c21"
+
+# Security: the app has no login, so by default it only listens on this computer.
+# Other devices on your Wi-Fi cannot open it. To reach it from your phone, use one of the
+# protected ways described in the README ("Using it from your phone") instead of opening this.
+[server]
+address = "127.0.0.1"
